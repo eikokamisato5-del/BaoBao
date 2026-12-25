@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="logo-yashiro.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=20261225b" />
+  <link rel="stylesheet" href="styles.css?v=20261225g" />
 </head>
 <body data-app-mode="admin">
   <!-- Admin Local Auth Lock / Setup Overlay -->
@@ -267,6 +267,14 @@
         </div>
 
         <div class="toolbar-right">
+          <select id="sourceFilter" class="select-control" aria-label="Lọc theo bên nguồn">
+            <option value="all">Mọi bên</option>
+            <option value="GVNVH18">GVNVH18</option>
+            <option value="EroVNS">EROVNS</option>
+            <option value="AGVN">AGVN</option>
+            <option value="GIN17+1">GIN17+1</option>
+          </select>
+
           <select id="platformFilter" class="select-control" aria-label="Lọc theo nền tảng">
             <option value="all">Mọi nền tảng</option>
             <option value="PC">PC</option>
@@ -543,6 +551,47 @@
                   <select id="gameTitleFontInput" aria-label="Chọn phông chữ tên game">
                     <option value="default">Mặc định</option>
                   </select>
+                </div>
+              </div>
+
+              <div class="form-field source-team-box">
+                <div class="field-header-row">
+                  <label>Game bên nào <span class="field-hint-inline">(tự chọn khi cần)</span></label>
+                  <span class="field-hint">Chọn bên phát hành / Việt hóa hoặc tự nhập thêm</span>
+                </div>
+                <input type="hidden" id="gameSourceInput" value="" />
+                <div class="source-team-picker" id="gameSourcePicker" role="radiogroup" aria-label="Chọn game bên nào">
+                  <button type="button" class="source-team-btn active" data-source="" aria-pressed="true">Không chọn</button>
+                  <button type="button" class="source-team-btn source-team-gvnvh18" data-source="GVNVH18" aria-pressed="false" title="GVNVH18">
+                    <span class="source-emblem source-emblem-gvnvh18" aria-hidden="true">+</span>
+                    <span>GVNVH18</span>
+                  </button>
+                  <button type="button" class="source-team-btn source-team-erovns" data-source="EroVNS" aria-pressed="false" title="EROVNS">
+                    <span class="source-emblem source-emblem-erovns" aria-hidden="true">🐾</span>
+                    <span>EROVNS</span>
+                  </button>
+                  <button type="button" class="source-team-btn source-team-agvn" data-source="AGVN" aria-pressed="false" title="AGVN">
+                    <span class="source-emblem source-emblem-agvn" aria-hidden="true"><b>F</b><em>S</em></span>
+                    <span>AGVN</span>
+                  </button>
+                  <button type="button" class="source-team-btn source-team-gin17" data-source="GIN17+1" aria-pressed="false" title="GIN17+1">
+                    <span class="source-emblem source-emblem-gin17" aria-hidden="true">✦</span>
+                    <span>GIN17+1</span>
+                  </button>
+                  <button type="button" class="source-team-btn source-team-custom" data-source="__custom__" aria-pressed="false" title="Tự nhập tên bên khác khi cần">
+                    <span aria-hidden="true">✎</span>
+                    <span>Tự nhập bên khác</span>
+                  </button>
+                </div>
+                <div class="source-custom-wrap" id="gameSourceCustomWrap" hidden>
+                  <input
+                    type="text"
+                    id="gameSourceCustomInput"
+                    list="customSourceSuggestions"
+                    placeholder="Nhập tên bên / nhóm khác (VD: HaremVN, Team A...)"
+                    maxlength="40"
+                  />
+                  <datalist id="customSourceSuggestions"></datalist>
                 </div>
               </div>
 
@@ -1378,6 +1427,6 @@
   <!-- Toast Notifications -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261225e" defer></script>
+  <script src="app.js?v=20261225h" defer></script>
 </body>
 </html>

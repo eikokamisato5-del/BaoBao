@@ -1237,6 +1237,8 @@
         { en: 'EroVNS', vi: 'Nhóm / Nguồn Việt hóa EroVNS' },
         { en: 'Cheat', vi: 'Có sẵn Cheat / Hỗ trợ chơi nhanh' },
         { en: 'GVNVH18', vi: 'Nhóm / Nguồn Việt hóa GVNVH18' },
+        { en: 'AGVN', vi: 'Nhóm / Nguồn Việt hóa AGVN' },
+        { en: 'GIN17+1', vi: 'Nhóm / Nguồn Việt hóa GIN17+1' },
       ],
     },
   ];
@@ -2678,6 +2680,7 @@
     filters: {
       search: '',
       status: 'all',
+      source: 'all',
       platform: 'all',
       tag: 'all',
       langFilter: 'all', // 'all' | 'vi:all' | 'vi:18' | 'vi:pc' | 'vi:android' | 'en:all' | 'en:18' | 'en:pc' | 'en:android' | 'android:all'
@@ -2710,6 +2713,7 @@
     // Modal form state
     formCoverImage: '',
     formCoverTransform: { x: 50, y: 50, zoom: 1 },
+    formSource: '',
     formGallery: [],
     formVideos: [],
     formRating: 0,
@@ -3306,6 +3310,7 @@
     if (titleScore >= 0.9) return titleScore;
 
     const secondaryParts = [
+      game.source,
       game.url,
       game.author,
       game.version,
@@ -3339,7 +3344,7 @@
   }
 
   function getFilteredGames() {
-    const { search, status, platform, tag, langFilter, sort } = state.filters;
+    const { search, status, source, platform, tag, langFilter, sort } = state.filters;
     const q = search.trim().toLowerCase();
     const searchCtx = q ? prepareSearchQueryContext(search) : null;
     const scoreMap = searchCtx ? new Map() : null;
@@ -3347,6 +3352,16 @@
     const filtered = state.games.filter((g) => {
       if (status === 'favorite' && !g.isFavorite) return false;
       if (status !== 'all' && status !== 'favorite' && g.status !== status) return false;
+      if (source && source !== 'all') {
+        const eff = getEffectiveGameSource(g);
+        if (source === 'GVNVH18' && !hasGvnvh18Tag(g) && eff !== 'GVNVH18') return false;
+        else if (source === 'EroVNS' && !hasEroVnsTag(g) && eff !== 'EroVNS') return false;
+        else if (source === 'AGVN' && !hasAgvnTag(g) && eff !== 'AGVN') return false;
+        else if (source === 'GIN17+1' && !hasGin17Tag(g) && eff !== 'GIN17+1') return false;
+        else if (!['GVNVH18', 'EroVNS', 'AGVN', 'GIN17+1'].includes(source) && eff.toLowerCase() !== source.toLowerCase()) {
+          return false;
+        }
+      }
       if (platform !== 'all' && g.platform !== platform) return false;
       if (tag !== 'all' && !(g.tags || []).includes(tag)) return false;
       if (!matchesLangFilter(g, langFilter)) return false;
@@ -3551,9 +3566,9 @@
   }
 
   function updateActiveFiltersBar(resultCount) {
-    const { search, status, platform, tag, langFilter } = state.filters;
+    const { search, status, source, platform, tag, langFilter } = state.filters;
     const hasFilters = Boolean(
-      search.trim() || status !== 'all' || platform !== 'all' || tag !== 'all' || (langFilter && langFilter !== 'all')
+      search.trim() || status !== 'all' || (source && source !== 'all') || platform !== 'all' || tag !== 'all' || (langFilter && langFilter !== 'all')
     );
     const bar = $('activeFiltersBar');
     if (!hasFilters) {
@@ -3563,6 +3578,7 @@
     const parts = [];
     if (langFilter && langFilter !== 'all') parts.push(`Phân loại: ${LANG_FILTER_LABELS[langFilter] || langFilter}`);
     if (status !== 'all') parts.push(`Trạng thái: ${status === 'favorite' ? 'Yêu thích' : STATUS_LABELS[status] || status}`);
+    if (source && source !== 'all') parts.push(`Bên nguồn: ${source === 'EroVNS' ? 'EROVNS' : source}`);
     if (platform !== 'all') parts.push(`Nền tảng: ${platform}`);
     if (tag !== 'all') {
       const tagInfo = getTagMeaning(tag);
@@ -3676,6 +3692,36 @@
     );
   }
 
+  const GAME_SOURCE_TEAM_TAG_MAP = {
+    GVNVH18: 'GVNVH18',
+    EroVNS: 'EroVNS',
+    AGVN: 'AGVN',
+    'GIN17+1': 'GIN17+1',
+  };
+
+  const PRESET_GAME_SOURCES = ['GVNVH18', 'EroVNS', 'AGVN', 'GIN17+1'];
+
+  function normalizeGameSource(raw) {
+    const clean = String(raw || '').trim().slice(0, 40);
+    if (!clean) return '';
+    const k = clean.toLowerCase();
+    if (k === 'gvnvh18') return 'GVNVH18';
+    if (k === 'erovns') return 'EroVNS';
+    if (k === 'agvn') return 'AGVN';
+    if (k === 'gin17+1' || k === 'gin17') return 'GIN17+1';
+    return clean;
+  }
+
+  function isPresetGameSource(sourceVal) {
+    const s = normalizeGameSource(sourceVal);
+    return PRESET_GAME_SOURCES.includes(s);
+  }
+
+  function isPresetSourceKey(raw) {
+    const k = String(raw || '').trim().toLowerCase();
+    return k === 'gvnvh18' || k === 'erovns' || k === 'agvn' || k === 'gin17+1' || k === 'gin17';
+  }
+
   function isEroVnsTagText(tagText) {
     return String(tagText || '').trim().toLowerCase() === 'erovns';
   }
@@ -3687,6 +3733,29 @@
 
   function isGvnvh18TagText(tagText) {
     return String(tagText || '').trim().toLowerCase() === 'gvnvh18';
+  }
+
+  function isAgvnTagText(tagText) {
+    return String(tagText || '').trim().toLowerCase() === 'agvn';
+  }
+
+  function isGin17TagText(tagText) {
+    const k = String(tagText || '').trim().toLowerCase();
+    return k === 'gin17+1' || k === 'gin17';
+  }
+
+  function isAnySourceTeamTagText(tagText) {
+    return isPresetSourceKey(tagText);
+  }
+
+  function getEffectiveGameSource(game) {
+    const explicit = normalizeGameSource(game?.source);
+    if (explicit) return explicit;
+    if (hasGvnvh18InTagsOnly(game) || gameHasGvnvh18InLinks(game)) return 'GVNVH18';
+    if ((game?.tags || []).some(isEroVnsTagText)) return 'EroVNS';
+    if ((game?.tags || []).some(isAgvnTagText)) return 'AGVN';
+    if ((game?.tags || []).some(isGin17TagText)) return 'GIN17+1';
+    return '';
   }
 
   function startsWithEroVnsPrefix(text) {
@@ -3788,6 +3857,8 @@
     if (isEroVnsTagText(tagText)) return ' tag-tone-erovns';
     if (isCheatTagText(tagText)) return ' tag-tone-cheat';
     if (isGvnvh18TagText(tagText)) return ' tag-tone-gvnvh18';
+    if (isAgvnTagText(tagText)) return ' tag-tone-agvn';
+    if (isGin17TagText(tagText)) return ' tag-tone-gin17';
     return '';
   }
 
@@ -3800,7 +3871,7 @@
   }
 
   function hasEroVnsTag(game) {
-    return (game?.tags || []).some(isEroVnsTagText);
+    return normalizeGameSource(game?.source) === 'EroVNS' || (game?.tags || []).some(isEroVnsTagText);
   }
 
   function hasCheatTag(game) {
@@ -3808,7 +3879,15 @@
   }
 
   function hasGvnvh18Tag(game) {
-    return hasGvnvh18InTagsOnly(game) || gameHasGvnvh18InLinks(game);
+    return normalizeGameSource(game?.source) === 'GVNVH18' || hasGvnvh18InTagsOnly(game) || gameHasGvnvh18InLinks(game);
+  }
+
+  function hasAgvnTag(game) {
+    return normalizeGameSource(game?.source) === 'AGVN' || (game?.tags || []).some(isAgvnTagText);
+  }
+
+  function hasGin17Tag(game) {
+    return normalizeGameSource(game?.source) === 'GIN17+1' || (game?.tags || []).some(isGin17TagText);
   }
 
   function hasNtrTag(game) {
@@ -3858,8 +3937,6 @@
     const exeFileName = getExeFilename(exePath);
     const safeLink = primaryUrl || '#';
     const domain = primaryUrl ? getDomain(primaryUrl) : '';
-    const totalImages = getGameAssociatedImages(game).length;
-    const videoCount = Array.isArray(game.gameplayVideos) ? game.gameplayVideos.length : 0;
     const statusLabel = STATUS_LABELS[game.status] || 'Lưu trữ';
     const stars = game.rating ? '★'.repeat(game.rating) + '☆'.repeat(5 - game.rating) : '';
 
@@ -3905,6 +3982,10 @@
     const isEroVnsGame = hasEroVnsTag(game);
     const isCheatGame = hasCheatTag(game);
     const isGvnvh18Game = hasGvnvh18Tag(game);
+    const isAgvnGame = hasAgvnTag(game);
+    const isGin17Game = hasGin17Tag(game);
+    const effectiveSource = getEffectiveGameSource(game);
+    const isCustomSourceGame = Boolean(effectiveSource && !isPresetGameSource(effectiveSource));
     const ntrFlagsHtml = [
       isNtrGame
         ? '<span class="card-ntr-flag" title="Game có tag NTR (Netorare)">NTR</span>'
@@ -3916,9 +3997,14 @@
       isWatersportsGame
         ? '<span class="card-watersports-flag" title="Game có tag Watersports / Pissing">Watersports</span>'
         : '',
-      isEroVnsGame ? '<span class="card-erovns-flag" title="Nguồn / Tag EroVNS">EroVNS</span>' : '',
+      isEroVnsGame ? '<span class="card-erovns-flag" title="Nguồn / Bên EroVNS">EroVNS</span>' : '',
       isCheatGame ? '<span class="card-cheat-flag" title="Game có tag Cheat">Cheat</span>' : '',
-      isGvnvh18Game ? '<span class="card-gvnvh18-flag" title="Nguồn / Tag GVNVH18">GVNVH18</span>' : '',
+      isGvnvh18Game ? '<span class="card-gvnvh18-flag" title="Nguồn / Bên GVNVH18">GVNVH18</span>' : '',
+      isAgvnGame ? '<span class="card-agvn-flag" title="Nguồn / Bên AGVN">AGVN</span>' : '',
+      isGin17Game ? '<span class="card-gin17-flag" title="Nguồn / Bên GIN17+1">GIN17+1</span>' : '',
+      isCustomSourceGame
+        ? `<span class="card-custom-source-flag" title="Nguồn / Bên ${escapeHtml(effectiveSource)}">${escapeHtml(effectiveSource)}</span>`
+        : '',
     ]
       .filter(Boolean)
       .join('');
@@ -3935,13 +4021,7 @@
             <span class="badge">${escapeHtml(game.platform || 'PC')}</span>
             <span class="badge badge-status-${escapeHtml(game.status || 'wishlist')}">${escapeHtml(statusLabel)}</span>
             ${langBadgeHtml}
-            ${
-              isVideoCover
-                ? '<span class="badge badge-video" title="Video bìa đại diện">VIDEO</span>'
-                : isGifCover
-                  ? '<span class="badge badge-gif" title="Ảnh bìa GIF động">GIF</span>'
-                  : ''
-            }
+            ${isVideoCover ? '<span class="badge badge-video" title="Video bìa đại diện">VIDEO</span>' : ''}
           </div>
           ${
             isAdminMode()
@@ -3954,13 +4034,6 @@
           }
         </div>
         ${ntrFlagsHtml ? `<div class="card-ntr-stack">${ntrFlagsHtml}</div>` : ''}
-        ${
-          totalImages > 0 || videoCount > 0
-            ? `<span class="gallery-count-pill">${totalImages > 0 ? `📷 ${totalImages} ảnh` : ''}${
-                totalImages > 0 && videoCount > 0 ? ' • ' : ''
-              }${videoCount > 0 ? `🎬 ${videoCount} video` : ''}</span>`
-            : ''
-        }
       </div>
 
       <div class="card-body">
@@ -4063,6 +4136,7 @@
       if (gamesDataDirty || lastStatsGamesRef !== state.games) {
         updateStats();
         updateTagFilterOptions();
+        updateSourceFilterOptions();
         gamesDataDirty = false;
         lastStatsGamesRef = state.games;
       }
@@ -4595,6 +4669,107 @@
     }
   }
 
+  let customSourceMode = false;
+
+  function updateSourceFilterOptions() {
+    const sel = $('sourceFilter');
+    if (!sel) return;
+    const prev = state.filters.source || 'all';
+    const customSources = [];
+    const seen = new Set(PRESET_GAME_SOURCES.map((s) => s.toLowerCase()));
+    state.games.forEach((g) => {
+      const s = normalizeGameSource(g?.source);
+      if (s && !seen.has(s.toLowerCase())) {
+        seen.add(s.toLowerCase());
+        customSources.push(s);
+      }
+    });
+    customSources.sort((a, b) => a.localeCompare(b, 'vi'));
+
+    const dl = $('customSourceSuggestions');
+    if (dl) {
+      dl.innerHTML = customSources.map((s) => `<option value="${escapeHtml(s)}"></option>`).join('');
+    }
+
+    const baseOpts = [
+      { v: 'all', label: 'Mọi bên' },
+      { v: 'GVNVH18', label: 'GVNVH18' },
+      { v: 'EroVNS', label: 'EROVNS' },
+      { v: 'AGVN', label: 'AGVN' },
+      { v: 'GIN17+1', label: 'GIN17+1' },
+      ...customSources.map((s) => ({ v: s, label: s })),
+    ];
+    sel.innerHTML = baseOpts.map((o) => `<option value="${escapeHtml(o.v)}">${escapeHtml(o.label)}</option>`).join('');
+    sel.value = baseOpts.some((o) => o.v === prev) ? prev : 'all';
+    state.filters.source = sel.value;
+  }
+
+  function renderGameSourcePicker() {
+    const val = normalizeGameSource(state.formSource);
+    state.formSource = val;
+    if ($('gameSourceInput')) $('gameSourceInput').value = val;
+    const isCustomVal = Boolean(val && !isPresetGameSource(val));
+    if (isCustomVal) customSourceMode = true;
+    else if (val) customSourceMode = false;
+
+    const customWrap = $('gameSourceCustomWrap');
+    const customInput = $('gameSourceCustomInput');
+    if (customWrap) {
+      customWrap.hidden = !customSourceMode;
+    }
+    if (customInput && isCustomVal && customInput.value.trim() !== val) {
+      customInput.value = val;
+    } else if (customInput && !customSourceMode) {
+      customInput.value = '';
+    }
+
+    const picker = $('gameSourcePicker');
+    if (!picker) return;
+    picker.querySelectorAll('.source-team-btn[data-source]').forEach((btn) => {
+      const ds = btn.dataset.source || '';
+      const active = ds === '__custom__' ? customSourceMode : !customSourceMode && normalizeGameSource(ds) === val;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function setFormSource(nextSource, options = {}) {
+    const { syncTag = true, triggerAutoSave = false, forceCustomMode = null } = options;
+    const prev = normalizeGameSource(state.formSource);
+    const next = normalizeGameSource(nextSource);
+    if (typeof forceCustomMode === 'boolean') {
+      customSourceMode = forceCustomMode;
+    } else {
+      customSourceMode = Boolean(next && !isPresetGameSource(next));
+    }
+    state.formSource = next;
+    renderGameSourcePicker();
+
+    if (syncTag) {
+      let tagsChanged = false;
+      if (prev && prev !== next && isPresetGameSource(prev)) {
+        const prevTagName = GAME_SOURCE_TEAM_TAG_MAP[prev];
+        const beforeLen = state.formTags.length;
+        state.formTags = state.formTags.filter((t) => String(t || '').trim().toLowerCase() !== prevTagName.toLowerCase());
+        if (state.formTags.length !== beforeLen) tagsChanged = true;
+      }
+      if (next && isPresetGameSource(next)) {
+        const nextTagName = GAME_SOURCE_TEAM_TAG_MAP[next];
+        if (!state.formTags.some((t) => String(t || '').trim().toLowerCase() === nextTagName.toLowerCase())) {
+          state.formTags.unshift(nextTagName);
+          tagsChanged = true;
+        }
+      }
+      if (tagsChanged) {
+        renderSelectedTagPills();
+        refreshQuickTagActiveStates();
+      }
+    }
+
+    updateAgvnPasswordVisibility(next === 'AGVN' || next === 'GVNVH18');
+    if (triggerAutoSave) scheduleAutoSave(0);
+  }
+
   function addFormTag(tagStr, triggerSave = true) {
     const clean = String(tagStr || '').trim();
     if (!clean) return false;
@@ -4602,6 +4777,11 @@
       return false;
     }
     state.formTags.push(clean);
+    if (isPresetSourceKey(clean) && !state.formSource) {
+      customSourceMode = false;
+      state.formSource = normalizeGameSource(clean);
+      renderGameSourcePicker();
+    }
     renderSelectedTagPills();
     refreshQuickTagActiveStates();
     if (triggerSave) scheduleAutoSave(300);
@@ -4610,7 +4790,13 @@
 
   function removeFormTag(index, triggerSave = true) {
     if (index < 0 || index >= state.formTags.length) return;
-    state.formTags.splice(index, 1);
+    const removed = state.formTags.splice(index, 1)[0];
+    if (isPresetSourceKey(removed) && normalizeGameSource(removed) === state.formSource) {
+      customSourceMode = false;
+      state.formSource = '';
+      customSourceMode = false;
+      renderGameSourcePicker();
+    }
     renderSelectedTagPills();
     refreshQuickTagActiveStates();
     if (triggerSave) scheduleAutoSave(300);
@@ -5064,6 +5250,7 @@
   function updateAgvnPasswordVisibility(forceShow = false) {
     const wrap = $('agvnPasswordWrap');
     if (!wrap) return;
+    const srcSelected = normalizeGameSource(state.formSource);
     const hasPwVal = Boolean($('gameExtractPasswordInput')?.value.trim());
     const urlVal = $('gameUrlInput')?.value || '';
     const remoteVal = inspectedUrlState.remoteName || '';
@@ -5074,7 +5261,7 @@
         Boolean(String(g.password || '').trim()) ||
         (g.links || []).some((l) => hasAgvnSuffix(l.url || '') || hasGvnvh18Suffix(l.url || ''))
     );
-    wrap.hidden = !(forceShow || hasPwVal || urlArchive || remoteArchive || dlArchive);
+    wrap.hidden = !(forceShow || srcSelected === 'AGVN' || srcSelected === 'GVNVH18' || hasPwVal || urlArchive || remoteArchive || dlArchive);
   }
 
   function applyAgvnTraitsInForm(announce = false) {
@@ -5086,6 +5273,10 @@
   }
 
   function applyGvnvh18TraitsInForm(announce = false) {
+    if (!state.formSource) {
+      state.formSource = 'GVNVH18';
+      renderGameSourcePicker();
+    }
     updateAgvnPasswordVisibility(true);
     const added = addFormTag('GVNVH18', true);
     if (announce && added) {
@@ -5727,11 +5918,23 @@
       if (!tags.some(isEroVnsTagText)) tags.unshift('EroVNS');
     }
 
+    const selectedSource = normalizeGameSource(
+      customSourceMode ? $('gameSourceCustomInput')?.value || state.formSource : state.formSource || $('gameSourceInput')?.value || ''
+    );
+    if (selectedSource && isPresetGameSource(selectedSource)) {
+      const sourceTagName = GAME_SOURCE_TEAM_TAG_MAP[selectedSource];
+      if (sourceTagName && !tags.some((t) => String(t || '').trim().toLowerCase() === sourceTagName.toLowerCase())) {
+        tags.unshift(sourceTagName);
+      }
+    }
+
     const extractPassword = $('gameExtractPasswordInput')?.value.trim() || '';
     if (extractPassword && dlGroupsNormalized.length > 0 && !dlGroupsNormalized[0].password) {
       dlGroupsNormalized[0].password = extractPassword;
     }
     const hasAgvnLink =
+      selectedSource === 'AGVN' ||
+      selectedSource === 'GVNVH18' ||
       hasAgvnSuffix(validUrl) ||
       hasAgvnSuffix(inspectedUrlState.remoteName) ||
       hasGvnvh18Suffix(validUrl) ||
@@ -5747,6 +5950,7 @@
       exePath: normalizeExePath($('gameExePathInput')?.value || ''),
       extractPassword,
       hasAgvnLink: Boolean(hasAgvnLink),
+      source: selectedSource,
       platform: $('gamePlatformInput').value,
       status: $('gameStatusInput').value,
       language: $('gameLanguageInput')?.value || '',
@@ -5940,6 +6144,8 @@
       if (gameHasGvnvh18InLinks(game) && !state.formTags.some(isGvnvh18TagText)) {
         state.formTags.unshift('GVNVH18');
       }
+      state.formSource = getEffectiveGameSource(game);
+      customSourceMode = Boolean(state.formSource && !isPresetGameSource(state.formSource));
       state.formTitleFont = game.titleFont && TITLE_FONTS[game.titleFont] ? game.titleFont : 'default';
       state.tagCatalogFilter = '';
       userEditedStatusInModal = Boolean(game.status && game.status !== 'wishlist');
@@ -5963,6 +6169,8 @@
       if ($('gameExtractPasswordInput')) $('gameExtractPasswordInput').value = '';
       state.formExtraLinks = [];
       state.formTags = [];
+      state.formSource = '';
+      customSourceMode = false;
       state.formTitleFont = 'default';
       state.tagCatalogFilter = '';
       lastSyncedPrimaryUrl = '';
@@ -5973,6 +6181,7 @@
     }
 
     renderStarInput();
+    renderGameSourcePicker();
     renderCoverPreview();
     renderFormGallery(false);
     renderFormVideos();
@@ -6132,13 +6341,23 @@
       badges.push(`<span class="badge badge-watersports-tag" title="Game có tag Watersports / Pissing">Watersports</span>`);
     }
     if (hasEroVnsTag(game)) {
-      badges.push(`<span class="badge badge-erovns-tag" title="Nguồn / Tag EroVNS">EroVNS</span>`);
+      badges.push(`<span class="badge badge-erovns-tag" title="Nguồn / Bên EroVNS">EroVNS</span>`);
     }
     if (hasCheatTag(game)) {
       badges.push(`<span class="badge badge-cheat-tag" title="Game có tag Cheat">Cheat</span>`);
     }
     if (hasGvnvh18Tag(game)) {
-      badges.push(`<span class="badge badge-gvnvh18-tag" title="Nguồn / Tag GVNVH18">GVNVH18</span>`);
+      badges.push(`<span class="badge badge-gvnvh18-tag" title="Nguồn / Bên GVNVH18">GVNVH18</span>`);
+    }
+    if (hasAgvnTag(game)) {
+      badges.push(`<span class="badge badge-agvn-tag" title="Nguồn / Bên AGVN">AGVN</span>`);
+    }
+    if (hasGin17Tag(game)) {
+      badges.push(`<span class="badge badge-gin17-tag" title="Nguồn / Bên GIN17+1">GIN17+1</span>`);
+    }
+    const detailEffSource = getEffectiveGameSource(game);
+    if (detailEffSource && !isPresetGameSource(detailEffSource)) {
+      badges.push(`<span class="badge badge-custom-source-tag" title="Nguồn / Bên ${escapeHtml(detailEffSource)}">${escapeHtml(detailEffSource)}</span>`);
     }
     if (isVideoCover) {
       badges.push(`<span class="badge badge-video" title="Video bìa đại diện">VIDEO</span>`);
@@ -7594,6 +7813,11 @@
     });
 
     // Dropdown filters & sort
+    $('sourceFilter')?.addEventListener('change', (e) => {
+      state.filters.source = e.target.value;
+      state.pagination.page = 1;
+      renderGames();
+    });
     $('platformFilter').addEventListener('change', (e) => {
       state.filters.platform = e.target.value;
       state.pagination.page = 1;
@@ -7611,9 +7835,10 @@
     });
 
     $('resetFiltersBtn').addEventListener('click', () => {
-      state.filters = { search: '', status: 'all', platform: 'all', tag: 'all', langFilter: 'all', sort: state.filters.sort };
+      state.filters = { search: '', status: 'all', source: 'all', platform: 'all', tag: 'all', langFilter: 'all', sort: state.filters.sort };
       state.pagination.page = 1;
       $('searchInput').value = '';
+      if ($('sourceFilter')) $('sourceFilter').value = 'all';
       $('platformFilter').value = 'all';
       if ($('tagFilter')) $('tagFilter').value = 'all';
       document.querySelectorAll('#statusFilterTabs .pill-tab').forEach((t) => {
@@ -8476,6 +8701,29 @@
     });
     $('gameNotesInput').addEventListener('input', () => scheduleAutoSave(450));
     $('gamePlatformInput').addEventListener('change', () => scheduleAutoSave(0));
+    $('gameSourcePicker')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.source-team-btn[data-source]');
+      if (!btn) return;
+      const picked = btn.dataset.source || '';
+      if (picked === '__custom__') {
+        const nextCustom = !customSourceMode;
+        const val = nextCustom ? normalizeGameSource($('gameSourceCustomInput')?.value || '') : '';
+        setFormSource(val, { syncTag: true, triggerAutoSave: true, forceCustomMode: nextCustom });
+        if (nextCustom) {
+          setTimeout(() => $('gameSourceCustomInput')?.focus(), 20);
+        }
+        return;
+      }
+      const next = picked && normalizeGameSource(picked) === state.formSource ? '' : picked;
+      setFormSource(next, { syncTag: true, triggerAutoSave: true, forceCustomMode: false });
+    });
+    $('gameSourceCustomInput')?.addEventListener('input', (e) => {
+      const next = normalizeGameSource(e.target.value);
+      customSourceMode = true;
+      state.formSource = next;
+      if ($('gameSourceInput')) $('gameSourceInput').value = next;
+      scheduleAutoSave(400);
+    });
     $('gameStatusInput').addEventListener('change', () => {
       userEditedStatusInModal = true;
       scheduleAutoSave(0);
