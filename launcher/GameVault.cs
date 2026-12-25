@@ -1,13 +1,16 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("GameVault")]
@@ -36,14 +39,39 @@ namespace GameVaultLauncher
                 { ".jpeg", "image/jpeg" },
                 { ".webp", "image/webp" },
                 { ".gif", "image/gif" },
-                { ".ico", "image/x-icon" }
+                { ".bmp", "image/bmp" },
+                { ".avif", "image/avif" },
+                { ".ico", "image/x-icon" },
+                { ".mp4", "video/mp4" },
+                { ".webm", "video/webm" },
+                { ".ogg", "video/ogg" },
+                { ".ogv", "video/ogg" },
+                { ".mov", "video/quicktime" },
+                { ".m4v", "video/x-m4v" }
             };
 
         private static HttpListener _listener;
         private static NotifyIcon _trayIcon;
         private static string _rootDir;
+        private static string _dataDir;
+        private static string _mediaDir;
+        private static string _gamesDir;
+        private static string _galleryDir;
+        private static string _settingsDir;
+        private static string _backupsDir;
+        private static string _authPath;
+        private static string _databaseJsonPath;
+        private static string _localPathsJsonPath;
         private static string _appUrl;
         private static volatile bool _running = true;
+
+        private static readonly object _vaultLock = new object();
+        private static readonly object _authLock = new object();
+        private static readonly Dictionary<string, DateTime> _adminSessions = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private static int _failedLoginCount = 0;
+        private static DateTime _loginBlockedUntilUtc = DateTime.MinValue;
+        private const string AdminCookieName = "gv_admin_token";
+        private const int Pbkdf2Iterations = 60000;
 
         [STAThread]
         private static void Main(string[] args)
@@ -68,6 +96,17 @@ namespace GameVaultLauncher
                 }
 
                 _rootDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+                _dataDir = Path.Combine(_rootDir, "data");
+                _mediaDir = Path.Combine(_rootDir, "media");
+                _gamesDir = Path.Combine(_dataDir, "games");
+                _galleryDir = Path.Combine(_dataDir, "gallery");
+                _settingsDir = Path.Combine(_dataDir, "settings");
+                _backupsDir = Path.Combine(_dataDir, "backups");
+                _authPath = Path.Combine(_dataDir, "admin-auth.json");
+                _databaseJsonPath = Path.Combine(_dataDir, "database.json");
+                _localPathsJsonPath = Path.Combine(_dataDir, "local-paths.json");
+                EnsureDataDirectories();
+                EnsureDatabaseInitialized();
                 if (!File.Exists(Path.Combine(_rootDir, "index.html")))
                 {
                     MessageBox.Show(
@@ -162,8 +201,203 @@ namespace GameVaultLauncher
                     return;
                 }
 
+                if (string.Equals(absPath, "/api/auth/status", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool isLocal = IsLocalRequest(ctx);
+                    bool configured = IsAdminConfigured();
+                    bool authed = isLocal && IsAdminAuthenticated(ctx);
+                    int blockedSec = GetLoginBlockedSeconds();
+                    SendJson(
+                        response,
+                        200,
+                        "{\"ok\":true,\"isLocal\":" + (isLocal ? "true" : "false") +
+                        ",\"configured\":" + (configured ? "true" : "false") +
+                        ",\"authenticated\":" + (authed ? "true" : "false") +
+                        ",\"blockedSeconds\":" + blockedSec + "}"
+                    );
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/auth/setup", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!IsLocalRequest(ctx))
+                    {
+                        SendJson(response, 403, "{\"ok\":false,\"error\":\"Chỉ cho phép thiết lập Admin từ máy nội bộ (localhost).\"}");
+                        return;
+                    }
+                    HandleAuthSetup(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/auth/login", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!IsLocalRequest(ctx))
+                    {
+                        SendJson(response, 403, "{\"ok\":false,\"error\":\"Chỉ cho phép đăng nhập Admin từ máy nội bộ (localhost).\"}");
+                        return;
+                    }
+                    HandleAuthLogin(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/auth/logout", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    HandleAuthLogout(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/auth/change-password", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleAuthChangePassword(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    HandleGetVault(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/games", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!RequireAdmin(ctx, response)) return;
+                    if (string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ctx.Request.HttpMethod, "PUT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        HandleSaveVaultGame(ctx, response);
+                    }
+                    else if (string.Equals(ctx.Request.HttpMethod, "DELETE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string id = ExtractQueryParam(ctx.Request.Url.Query, "id");
+                        HandleDeleteVaultListItem(response, "games", id, true);
+                    }
+                    else
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                    }
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/games/delete", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    string body = ReadRequestBodyUtf8(ctx.Request);
+                    string id = ExtractJsonStringField(body, "id");
+                    HandleDeleteVaultListItem(response, "games", id, true);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/gallery", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!RequireAdmin(ctx, response)) return;
+                    if (string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ctx.Request.HttpMethod, "PUT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        HandleSaveVaultGallery(ctx, response);
+                    }
+                    else if (string.Equals(ctx.Request.HttpMethod, "DELETE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string id = ExtractQueryParam(ctx.Request.Url.Query, "id");
+                        HandleDeleteVaultListItem(response, "gallery", id, false);
+                    }
+                    else
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                    }
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/gallery/delete", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    string body = ReadRequestBodyUtf8(ctx.Request);
+                    string id = ExtractJsonStringField(body, "id");
+                    HandleDeleteVaultListItem(response, "gallery", id, false);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/settings", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleSaveVaultSetting(ctx, response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/vault/clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleClearVault(response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/git/status", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleGitStatus(response);
+                    return;
+                }
+
+                if (string.Equals(absPath, "/api/git/push", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleGitPush(ctx, response);
+                    return;
+                }
+
                 if (string.Equals(absPath, "/api/pick-exe", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!RequireAdmin(ctx, response)) return;
                     string picked = PickExeDialogOnStaThread();
                     if (string.IsNullOrEmpty(picked))
                     {
@@ -183,6 +417,7 @@ namespace GameVaultLauncher
                         SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
                         return;
                     }
+                    if (!RequireAdmin(ctx, response)) return;
 
                     string body = "";
                     using (StreamReader reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8))
@@ -222,11 +457,12 @@ namespace GameVaultLauncher
 
                 if (string.Equals(absPath, "/api/inspect-url", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!RequireAdmin(ctx, response)) return;
                     string targetUrl = "";
                     if (string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
                     {
                         string body = "";
-                        using (StreamReader reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8))
+                        using (StreamReader reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
                         {
                             body = reader.ReadToEnd();
                         }
@@ -249,12 +485,13 @@ namespace GameVaultLauncher
 
                 if (string.Equals(absPath, "/api/fetch-image", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!RequireAdmin(ctx, response)) return;
                     string targetUrl = "";
                     string refererUrl = "";
                     if (string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
                     {
                         string body = "";
-                        using (StreamReader reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8))
+                        using (StreamReader reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
                         {
                             body = reader.ReadToEnd();
                         }
@@ -282,6 +519,28 @@ namespace GameVaultLauncher
                     rawPath = "index.html";
                 }
 
+                if (rawPath.Equals("data", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.StartsWith("data\\", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.Equals("launcher", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.StartsWith("launcher/", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.StartsWith("launcher\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    SendJson(response, 403, "{\"ok\":false,\"error\":\"Forbidden\"}");
+                    return;
+                }
+
+                if (string.Equals(rawPath, "admin.html", StringComparison.OrdinalIgnoreCase) && !IsLocalRequest(ctx))
+                {
+                    byte[] denied = Encoding.UTF8.GetBytes("<!DOCTYPE html><html lang=\"vi\"><meta charset=\"utf-8\"><title>403 Forbidden</title><body style=\"font-family:sans-serif;padding:40px;background:#0f172a;color:#f8fafc;\"><h2>403 — Chỉ cho phép Admin Local</h2><p>Trang quản trị chỉ được phép mở trực tiếp trên máy chủ cục bộ (localhost).</p><p><a href=\"/\" style=\"color:#38bdf8;\">← Quay lại trang Xem</a></p></body></html>");
+                    response.StatusCode = 403;
+                    response.ContentType = "text/html; charset=utf-8";
+                    response.Headers.Add("Cache-Control", "no-store");
+                    response.ContentLength64 = denied.Length;
+                    response.OutputStream.Write(denied, 0, denied.Length);
+                    return;
+                }
+
                 string relPath = Uri.UnescapeDataString(rawPath).Replace('/', Path.DirectorySeparatorChar);
                 string fullPath = Path.GetFullPath(Path.Combine(_rootDir, relPath));
 
@@ -301,12 +560,15 @@ namespace GameVaultLauncher
                     mime = "application/octet-stream";
                 }
 
-                byte[] bytes = File.ReadAllBytes(fullPath);
                 response.StatusCode = 200;
                 response.ContentType = mime;
-                response.Headers.Add("Cache-Control", "no-cache");
-                response.ContentLength64 = bytes.Length;
-                response.OutputStream.Write(bytes, 0, bytes.Length);
+                bool isMediaAsset = rawPath.StartsWith("media/", StringComparison.OrdinalIgnoreCase);
+                response.Headers.Add("Cache-Control", isMediaAsset ? "public, max-age=31536000, immutable" : "no-cache");
+                using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    response.ContentLength64 = fs.Length;
+                    fs.CopyTo(response.OutputStream);
+                }
             }
             catch (Exception ex)
             {
@@ -669,6 +931,1333 @@ namespace GameVaultLauncher
                    ",\"finalUrl\":\"" + JsonEscape(finalUrl) + "\"" +
                    ",\"remoteName\":\"" + JsonEscape(remoteName) + "\"" +
                    ",\"source\":\"" + JsonEscape(source) + "\"}";
+        }
+
+        private static void EnsureDataDirectories()
+        {
+            Directory.CreateDirectory(_dataDir);
+            Directory.CreateDirectory(_mediaDir);
+            Directory.CreateDirectory(_gamesDir);
+            Directory.CreateDirectory(_galleryDir);
+            Directory.CreateDirectory(_settingsDir);
+            Directory.CreateDirectory(_backupsDir);
+        }
+
+        private static string ReadRequestBodyUtf8(HttpListenerRequest req)
+        {
+            using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+
+        private static bool IsSafeEntityId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            return Regex.IsMatch(id, "^[A-Za-z0-9_-]{2,96}$");
+        }
+
+        private static bool IsLocalRequest(HttpListenerContext ctx)
+        {
+            try
+            {
+                if (ctx == null || ctx.Request == null) return false;
+                IPEndPoint ep = ctx.Request.RemoteEndPoint;
+                if (ep == null || ep.Address == null || !IPAddress.IsLoopback(ep.Address))
+                {
+                    return false;
+                }
+
+                // Reject requests arriving through reverse proxies / tunnels (ngrok, cloudflared, etc.)
+                string[] proxyHeaders = new string[]
+                {
+                    "CF-Connecting-IP", "True-Client-IP", "Forwarded", "X-Forwarded-Host", "X-Original-Host"
+                };
+                foreach (string h in proxyHeaders)
+                {
+                    if (!string.IsNullOrWhiteSpace(ctx.Request.Headers[h]))
+                    {
+                        return false;
+                    }
+                }
+                string[] ipProxyHeaders = new string[] { "X-Forwarded-For", "X-Real-IP" };
+                foreach (string h in ipProxyHeaders)
+                {
+                    string val = ctx.Request.Headers[h];
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        string firstIp = val.Split(',')[0].Trim();
+                        IPAddress parsed;
+                        if (!IPAddress.TryParse(firstIp, out parsed) || !IPAddress.IsLoopback(parsed))
+                        {
+                            return false;
+                        }
+                    }
+                }
+
+                string hostHeader = (ctx.Request.Headers["Host"] ?? "").Trim();
+                if (!string.IsNullOrEmpty(hostHeader))
+                {
+                    string hostOnly = hostHeader;
+                    if (hostOnly.StartsWith("["))
+                    {
+                        int closeIdx = hostOnly.IndexOf(']');
+                        if (closeIdx > 0) hostOnly = hostOnly.Substring(0, closeIdx + 1);
+                    }
+                    else
+                    {
+                        int colonIdx = hostOnly.IndexOf(':');
+                        if (colonIdx > 0) hostOnly = hostOnly.Substring(0, colonIdx);
+                    }
+                    hostOnly = hostOnly.ToLowerInvariant();
+                    if (hostOnly != "localhost" && hostOnly != "127.0.0.1" && hostOnly != "[::1]" && hostOnly != "::1")
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string GetAdminTokenFromRequest(HttpListenerContext ctx)
+        {
+            if (ctx == null || ctx.Request == null) return "";
+            string headerToken = (ctx.Request.Headers["X-Admin-Token"] ?? "").Trim();
+            if (!string.IsNullOrEmpty(headerToken)) return headerToken;
+            Cookie cookie = ctx.Request.Cookies[AdminCookieName];
+            if (cookie != null && !string.IsNullOrEmpty(cookie.Value))
+            {
+                return cookie.Value.Trim();
+            }
+            return "";
+        }
+
+        private static bool IsAdminConfigured()
+        {
+            lock (_authLock)
+            {
+                return File.Exists(_authPath);
+            }
+        }
+
+        private static bool IsAdminAuthenticated(HttpListenerContext ctx)
+        {
+            if (!IsLocalRequest(ctx) || !IsAdminConfigured()) return false;
+            string token = GetAdminTokenFromRequest(ctx);
+            if (string.IsNullOrEmpty(token)) return false;
+            DateTime now = DateTime.UtcNow;
+            lock (_authLock)
+            {
+                DateTime expires;
+                if (_adminSessions.TryGetValue(token, out expires))
+                {
+                    if (expires > now)
+                    {
+                        _adminSessions[token] = now.AddHours(24);
+                        return true;
+                    }
+                    _adminSessions.Remove(token);
+                }
+            }
+            return false;
+        }
+
+        private static bool RequireAdmin(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            if (!IsLocalRequest(ctx))
+            {
+                SendJson(response, 403, "{\"ok\":false,\"error\":\"Chỉ cho phép thao tác Admin trên máy nội bộ (localhost).\"}");
+                return false;
+            }
+            if (!IsAdminAuthenticated(ctx))
+            {
+                SendJson(response, 401, "{\"ok\":false,\"error\":\"Cần đăng nhập Admin Local để chỉnh sửa hoặc xóa dữ liệu.\"}");
+                return false;
+            }
+            return true;
+        }
+
+        private static int GetLoginBlockedSeconds()
+        {
+            lock (_authLock)
+            {
+                if (_loginBlockedUntilUtc <= DateTime.UtcNow) return 0;
+                return Math.Max(1, (int)Math.Ceiling((_loginBlockedUntilUtc - DateTime.UtcNow).TotalSeconds));
+            }
+        }
+
+        private static bool SlowEquals(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                diff |= a[i] ^ b[i];
+            }
+            return diff == 0;
+        }
+
+        private static void SaveAdminPasswordRecord(string password)
+        {
+            byte[] salt = new byte[16];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(salt);
+            }
+            byte[] hash;
+            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(password, salt, Pbkdf2Iterations))
+            {
+                hash = kdf.GetBytes(32);
+            }
+            string json = "{\"salt\":\"" + Convert.ToBase64String(salt) +
+                          "\",\"hash\":\"" + Convert.ToBase64String(hash) +
+                          "\",\"iterations\":" + Pbkdf2Iterations +
+                          ",\"updatedAt\":" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "}";
+            string tmp = _authPath + ".tmp";
+            File.WriteAllText(tmp, json, Encoding.UTF8);
+            if (File.Exists(_authPath)) File.Delete(_authPath);
+            File.Move(tmp, _authPath);
+        }
+
+        private static bool VerifyAdminPasswordRecord(string password)
+        {
+            if (!File.Exists(_authPath) || string.IsNullOrEmpty(password)) return false;
+            string json = File.ReadAllText(_authPath, Encoding.UTF8);
+            string saltB64 = ExtractJsonStringField(json, "salt");
+            string hashB64 = ExtractJsonStringField(json, "hash");
+            if (string.IsNullOrEmpty(saltB64) || string.IsNullOrEmpty(hashB64)) return false;
+            int iters = Pbkdf2Iterations;
+            Match mIter = Regex.Match(json, "\"iterations\"\\s*:\\s*(\\d+)");
+            if (mIter.Success)
+            {
+                int parsedIter;
+                if (int.TryParse(mIter.Groups[1].Value, out parsedIter) && parsedIter >= 10000) iters = parsedIter;
+            }
+            byte[] salt = Convert.FromBase64String(saltB64);
+            byte[] expectedHash = Convert.FromBase64String(hashB64);
+            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(password, salt, iters))
+            {
+                byte[] actualHash = kdf.GetBytes(expectedHash.Length);
+                return SlowEquals(actualHash, expectedHash);
+            }
+        }
+
+        private static string IssueAdminSessionCookie(HttpListenerResponse response)
+        {
+            byte[] raw = new byte[32];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(raw);
+            }
+            StringBuilder sb = new StringBuilder(64);
+            foreach (byte b in raw) sb.AppendFormat("{0:x2}", b);
+            string token = sb.ToString();
+            DateTime now = DateTime.UtcNow;
+            lock (_authLock)
+            {
+                List<string> expiredKeys = new List<string>();
+                foreach (KeyValuePair<string, DateTime> kv in _adminSessions)
+                {
+                    if (kv.Value <= now) expiredKeys.Add(kv.Key);
+                }
+                foreach (string k in expiredKeys) _adminSessions.Remove(k);
+                _adminSessions[token] = now.AddHours(24);
+            }
+            response.Headers.Add("Set-Cookie", AdminCookieName + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+            return token;
+        }
+
+        private static void HandleAuthSetup(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string body = ReadRequestBodyUtf8(ctx.Request);
+            string password = ExtractJsonStringField(body, "password");
+            if (string.IsNullOrEmpty(password) || password.Length < 4)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Mật khẩu Admin phải có ít nhất 4 ký tự.\"}");
+                return;
+            }
+            lock (_authLock)
+            {
+                if (File.Exists(_authPath))
+                {
+                    SendJson(response, 409, "{\"ok\":false,\"error\":\"Mật khẩu Admin đã được thiết lập từ trước.\"}");
+                    return;
+                }
+                SaveAdminPasswordRecord(password);
+                _failedLoginCount = 0;
+                _loginBlockedUntilUtc = DateTime.MinValue;
+            }
+            IssueAdminSessionCookie(response);
+            SendJson(response, 200, "{\"ok\":true,\"authenticated\":true}");
+        }
+
+        private static void HandleAuthLogin(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            int blockedSec = GetLoginBlockedSeconds();
+            if (blockedSec > 0)
+            {
+                SendJson(response, 429, "{\"ok\":false,\"blockedSeconds\":" + blockedSec + ",\"error\":\"Nhập sai quá nhiều lần. Vui lòng thử lại sau " + blockedSec + " giây.\"}");
+                return;
+            }
+
+            string body = ReadRequestBodyUtf8(ctx.Request);
+            string password = ExtractJsonStringField(body, "password");
+            bool valid = false;
+            lock (_authLock)
+            {
+                if (!File.Exists(_authPath))
+                {
+                    SendJson(response, 400, "{\"ok\":false,\"needsSetup\":true,\"error\":\"Chưa thiết lập mật khẩu Admin.\"}");
+                    return;
+                }
+                valid = VerifyAdminPasswordRecord(password);
+                if (!valid)
+                {
+                    _failedLoginCount++;
+                    if (_failedLoginCount >= 5)
+                    {
+                        _loginBlockedUntilUtc = DateTime.UtcNow.AddSeconds(30);
+                        _failedLoginCount = 0;
+                    }
+                }
+                else
+                {
+                    _failedLoginCount = 0;
+                    _loginBlockedUntilUtc = DateTime.MinValue;
+                }
+            }
+
+            if (!valid)
+            {
+                int nowBlocked = GetLoginBlockedSeconds();
+                SendJson(response, 401, "{\"ok\":false,\"blockedSeconds\":" + nowBlocked + ",\"error\":\"Mật khẩu Admin không đúng.\"}");
+                return;
+            }
+
+            IssueAdminSessionCookie(response);
+            SendJson(response, 200, "{\"ok\":true,\"authenticated\":true}");
+        }
+
+        private static void HandleAuthLogout(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string token = GetAdminTokenFromRequest(ctx);
+            if (!string.IsNullOrEmpty(token))
+            {
+                lock (_authLock)
+                {
+                    _adminSessions.Remove(token);
+                }
+            }
+            response.Headers.Add("Set-Cookie", AdminCookieName + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+            SendJson(response, 200, "{\"ok\":true,\"authenticated\":false}");
+        }
+
+        private static void HandleAuthChangePassword(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string body = ReadRequestBodyUtf8(ctx.Request);
+            string currentPassword = ExtractJsonStringField(body, "currentPassword");
+            string newPassword = ExtractJsonStringField(body, "newPassword");
+            if (string.IsNullOrEmpty(newPassword) || newPassword.Length < 4)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Mật khẩu mới phải có ít nhất 4 ký tự.\"}");
+                return;
+            }
+            lock (_authLock)
+            {
+                if (!VerifyAdminPasswordRecord(currentPassword))
+                {
+                    SendJson(response, 401, "{\"ok\":false,\"error\":\"Mật khẩu hiện tại không đúng.\"}");
+                    return;
+                }
+                SaveAdminPasswordRecord(newPassword);
+            }
+            SendJson(response, 200, "{\"ok\":true}");
+        }
+
+        private static JavaScriptSerializer CreateJsonSerializer()
+        {
+            return new JavaScriptSerializer
+            {
+                MaxJsonLength = int.MaxValue,
+                RecursionLimit = 256
+            };
+        }
+
+        private static List<object> AsObjectList(object val)
+        {
+            List<object> list = new List<object>();
+            if (val == null) return list;
+            IEnumerable seq = val as IEnumerable;
+            if (seq == null || val is string || val is IDictionary) return list;
+            foreach (object item in seq) list.Add(item);
+            return list;
+        }
+
+        private static Dictionary<string, object> LoadDatabaseDictLocked()
+        {
+            JavaScriptSerializer ser = CreateJsonSerializer();
+            if (File.Exists(_databaseJsonPath))
+            {
+                try
+                {
+                    string raw = File.ReadAllText(_databaseJsonPath, Encoding.UTF8);
+                    Dictionary<string, object> parsed = ser.DeserializeObject(raw) as Dictionary<string, object>;
+                    if (parsed != null)
+                    {
+                        parsed["version"] = 2;
+                        parsed["games"] = AsObjectList(parsed.ContainsKey("games") ? parsed["games"] : null);
+                        parsed["gallery"] = AsObjectList(parsed.ContainsKey("gallery") ? parsed["gallery"] : null);
+                        parsed["settingsEntries"] = AsObjectList(parsed.ContainsKey("settingsEntries") ? parsed["settingsEntries"] : null);
+                        return parsed;
+                    }
+                }
+                catch { }
+            }
+            return new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                { "version", 2 },
+                { "updatedAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
+                { "games", new List<object>() },
+                { "gallery", new List<object>() },
+                { "settingsEntries", new List<object>() }
+            };
+        }
+
+        private static Dictionary<string, string> LoadLocalExePathsLocked()
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!File.Exists(_localPathsJsonPath)) return map;
+            try
+            {
+                JavaScriptSerializer ser = CreateJsonSerializer();
+                string raw = File.ReadAllText(_localPathsJsonPath, Encoding.UTF8);
+                Dictionary<string, object> parsed = ser.DeserializeObject(raw) as Dictionary<string, object>;
+                if (parsed != null)
+                {
+                    foreach (KeyValuePair<string, object> kv in parsed)
+                    {
+                        string val = kv.Value as string;
+                        if (!string.IsNullOrWhiteSpace(val)) map[kv.Key] = val;
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static void SaveJsonFileAtomic(string filePath, object obj)
+        {
+            JavaScriptSerializer ser = CreateJsonSerializer();
+            string json = ser.Serialize(obj);
+            string tmpPath = filePath + ".tmp";
+            File.WriteAllText(tmpPath, json, Encoding.UTF8);
+            if (File.Exists(filePath)) File.Delete(filePath);
+            File.Move(tmpPath, filePath);
+        }
+
+        private static void SaveDatabaseDictLocked(Dictionary<string, object> db)
+        {
+            db["version"] = 2;
+            db["updatedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            SaveJsonFileAtomic(_databaseJsonPath, db);
+        }
+
+        private static void SaveLocalExePathsLocked(Dictionary<string, string> map)
+        {
+            SaveJsonFileAtomic(_localPathsJsonPath, map);
+        }
+
+        private static void ImportLegacyPerFileStoreIntoDbLocked(Dictionary<string, object> db, Dictionary<string, string> exePaths)
+        {
+            JavaScriptSerializer ser = CreateJsonSerializer();
+            List<object> games = AsObjectList(db["games"]);
+            List<object> gallery = AsObjectList(db["gallery"]);
+            List<object> settingsEntries = AsObjectList(db["settingsEntries"]);
+            bool changed = false;
+
+            HashSet<string> existingGameIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object obj in games)
+            {
+                Dictionary<string, object> d = obj as Dictionary<string, object>;
+                string id = d != null && d.ContainsKey("id") ? (d["id"] as string) : null;
+                if (!string.IsNullOrEmpty(id)) existingGameIds.Add(id);
+            }
+            if (Directory.Exists(_gamesDir))
+            {
+                foreach (string file in Directory.GetFiles(_gamesDir, "*.json"))
+                {
+                    try
+                    {
+                        Dictionary<string, object> g = ser.DeserializeObject(File.ReadAllText(file, Encoding.UTF8)) as Dictionary<string, object>;
+                        if (g == null) continue;
+                        string id = g.ContainsKey("id") ? (g["id"] as string) : "";
+                        if (string.IsNullOrEmpty(id) || existingGameIds.Contains(id)) continue;
+                        string exe = g.ContainsKey("exePath") ? (g["exePath"] as string) : "";
+                        if (!string.IsNullOrWhiteSpace(exe))
+                        {
+                            exePaths[id] = exe.Trim();
+                        }
+                        g.Remove("exePath");
+                        games.Add(g);
+                        existingGameIds.Add(id);
+                        changed = true;
+                    }
+                    catch { }
+                }
+            }
+
+            HashSet<string> existingPhotoIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object obj in gallery)
+            {
+                Dictionary<string, object> d = obj as Dictionary<string, object>;
+                string id = d != null && d.ContainsKey("id") ? (d["id"] as string) : null;
+                if (!string.IsNullOrEmpty(id)) existingPhotoIds.Add(id);
+            }
+            if (Directory.Exists(_galleryDir))
+            {
+                foreach (string file in Directory.GetFiles(_galleryDir, "*.json"))
+                {
+                    try
+                    {
+                        Dictionary<string, object> p = ser.DeserializeObject(File.ReadAllText(file, Encoding.UTF8)) as Dictionary<string, object>;
+                        if (p == null) continue;
+                        string id = p.ContainsKey("id") ? (p["id"] as string) : "";
+                        if (string.IsNullOrEmpty(id) || existingPhotoIds.Contains(id)) continue;
+                        gallery.Add(p);
+                        existingPhotoIds.Add(id);
+                        changed = true;
+                    }
+                    catch { }
+                }
+            }
+
+            HashSet<string> existingKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object obj in settingsEntries)
+            {
+                Dictionary<string, object> d = obj as Dictionary<string, object>;
+                string key = d != null && d.ContainsKey("key") ? (d["key"] as string) : null;
+                if (!string.IsNullOrEmpty(key)) existingKeys.Add(key);
+            }
+            if (Directory.Exists(_settingsDir))
+            {
+                foreach (string file in Directory.GetFiles(_settingsDir, "*.json"))
+                {
+                    try
+                    {
+                        Dictionary<string, object> s = ser.DeserializeObject(File.ReadAllText(file, Encoding.UTF8)) as Dictionary<string, object>;
+                        if (s == null) continue;
+                        string key = s.ContainsKey("key") ? (s["key"] as string) : "";
+                        if (string.IsNullOrEmpty(key) || existingKeys.Contains(key)) continue;
+                        settingsEntries.Add(s);
+                        existingKeys.Add(key);
+                        changed = true;
+                    }
+                    catch { }
+                }
+            }
+
+            db["games"] = games;
+            db["gallery"] = gallery;
+            db["settingsEntries"] = settingsEntries;
+            if (changed || !File.Exists(_databaseJsonPath))
+            {
+                SaveDatabaseDictLocked(db);
+                if (exePaths.Count > 0) SaveLocalExePathsLocked(exePaths);
+            }
+        }
+
+        private static string MapDataUriSubtypeToExt(string mediaKind, string subtype)
+        {
+            string s = (subtype ?? "").Trim().ToLowerInvariant();
+            if (mediaKind == "image")
+            {
+                if (s == "jpeg" || s == "jpg") return ".jpg";
+                if (s == "png") return ".png";
+                if (s == "webp") return ".webp";
+                if (s == "gif") return ".gif";
+                if (s == "svg+xml" || s == "svg") return ".svg";
+                if (s == "bmp") return ".bmp";
+                if (s == "avif") return ".avif";
+                if (s == "x-icon" || s == "vnd.microsoft.icon") return ".ico";
+                return null;
+            }
+            if (mediaKind == "video")
+            {
+                if (s == "mp4") return ".mp4";
+                if (s == "webm") return ".webm";
+                if (s == "ogg" || s == "ogv") return ".ogg";
+                if (s == "quicktime" || s == "mov") return ".mov";
+                if (s == "x-m4v" || s == "m4v") return ".m4v";
+                return null;
+            }
+            return null;
+        }
+
+        private static string TryExternalizeDataUrlLocked(string rawValue)
+        {
+            if (string.IsNullOrEmpty(rawValue)) return rawValue;
+            if (!rawValue.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return rawValue;
+
+            int commaIdx = rawValue.IndexOf(',');
+            if (commaIdx <= 5 || commaIdx >= rawValue.Length - 1) return rawValue;
+
+            string header = rawValue.Substring(5, commaIdx - 5).Trim();
+            if (!header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return rawValue;
+
+            string mimePart = header.Substring(0, header.Length - 7).Trim().ToLowerInvariant();
+            int slashIdx = mimePart.IndexOf('/');
+            if (slashIdx <= 0 || slashIdx >= mimePart.Length - 1) return rawValue;
+
+            string kind = mimePart.Substring(0, slashIdx);
+            string subtype = mimePart.Substring(slashIdx + 1);
+            string ext = MapDataUriSubtypeToExt(kind, subtype);
+            if (string.IsNullOrEmpty(ext)) return rawValue;
+
+            string base64Payload = rawValue.Substring(commaIdx + 1).Trim();
+            if (base64Payload.Length < 128) return rawValue;
+
+            byte[] decoded;
+            try
+            {
+                decoded = Convert.FromBase64String(base64Payload);
+            }
+            catch
+            {
+                return rawValue;
+            }
+            if (decoded == null || decoded.Length == 0) return rawValue;
+
+            string hashHex;
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(decoded);
+                StringBuilder hex = new StringBuilder(32);
+                for (int i = 0; i < 16 && i < hash.Length; i++)
+                {
+                    hex.Append(hash[i].ToString("x2"));
+                }
+                hashHex = hex.ToString();
+            }
+
+            string fileName = hashHex + ext;
+            string destPath = Path.Combine(_mediaDir, fileName);
+            if (!File.Exists(destPath))
+            {
+                string tmpPath = destPath + ".tmp";
+                File.WriteAllBytes(tmpPath, decoded);
+                if (!File.Exists(destPath)) File.Move(tmpPath, destPath);
+                else try { File.Delete(tmpPath); } catch { }
+            }
+            return "media/" + fileName;
+        }
+
+        private static bool ExternalizeMediaInNodeLocked(object node)
+        {
+            if (node == null) return false;
+            bool changed = false;
+
+            Dictionary<string, object> dict = node as Dictionary<string, object>;
+            if (dict != null)
+            {
+                List<string> keys = new List<string>(dict.Keys);
+                foreach (string k in keys)
+                {
+                    object v = dict[k];
+                    string str = v as string;
+                    if (str != null)
+                    {
+                        string next = TryExternalizeDataUrlLocked(str);
+                        if (!object.ReferenceEquals(next, str) && !string.Equals(next, str, StringComparison.Ordinal))
+                        {
+                            dict[k] = next;
+                            changed = true;
+                        }
+                    }
+                    else if (v != null && !(v is ValueType))
+                    {
+                        if (ExternalizeMediaInNodeLocked(v)) changed = true;
+                    }
+                }
+                return changed;
+            }
+
+            IList list = node as IList;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    object item = list[i];
+                    string str = item as string;
+                    if (str != null)
+                    {
+                        string next = TryExternalizeDataUrlLocked(str);
+                        if (!object.ReferenceEquals(next, str) && !string.Equals(next, str, StringComparison.Ordinal))
+                        {
+                            list[i] = next;
+                            changed = true;
+                        }
+                    }
+                    else if (item != null && !(item is ValueType))
+                    {
+                        if (ExternalizeMediaInNodeLocked(item)) changed = true;
+                    }
+                }
+            }
+            return changed;
+        }
+
+        private static readonly Encoding StrictWin1252 = Encoding.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        private static string TryRepairMojibakeString(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                value.StartsWith("media/", StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+            bool hasHighByte = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (value[i] >= 128)
+                {
+                    hasHighByte = true;
+                    break;
+                }
+            }
+            if (!hasHighByte) return value;
+            try
+            {
+                byte[] raw = StrictWin1252.GetBytes(value);
+                string decoded = StrictUtf8.GetString(raw);
+                if (!string.Equals(decoded, value, StringComparison.Ordinal))
+                {
+                    return decoded;
+                }
+            }
+            catch { }
+            return value;
+        }
+
+        private static bool RepairMojibakeInNodeLocked(object node)
+        {
+            if (node == null) return false;
+            bool changed = false;
+            Dictionary<string, object> dict = node as Dictionary<string, object>;
+            if (dict != null)
+            {
+                List<string> keys = new List<string>(dict.Keys);
+                foreach (string k in keys)
+                {
+                    object v = dict[k];
+                    string str = v as string;
+                    if (str != null)
+                    {
+                        string next = TryRepairMojibakeString(str);
+                        if (!object.ReferenceEquals(next, str) && !string.Equals(next, str, StringComparison.Ordinal))
+                        {
+                            dict[k] = next;
+                            changed = true;
+                        }
+                    }
+                    else if (v != null && !(v is ValueType))
+                    {
+                        if (RepairMojibakeInNodeLocked(v)) changed = true;
+                    }
+                }
+                return changed;
+            }
+            IList list = node as IList;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    object item = list[i];
+                    string str = item as string;
+                    if (str != null)
+                    {
+                        string next = TryRepairMojibakeString(str);
+                        if (!object.ReferenceEquals(next, str) && !string.Equals(next, str, StringComparison.Ordinal))
+                        {
+                            list[i] = next;
+                            changed = true;
+                        }
+                    }
+                    else if (item != null && !(item is ValueType))
+                    {
+                        if (RepairMojibakeInNodeLocked(item)) changed = true;
+                    }
+                }
+            }
+            return changed;
+        }
+
+        private static void EnsureDatabaseInitialized()
+        {
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                Dictionary<string, string> exePaths = LoadLocalExePathsLocked();
+                ImportLegacyPerFileStoreIntoDbLocked(db, exePaths);
+                bool mediaChanged = ExternalizeMediaInNodeLocked(db);
+                bool textRepaired = RepairMojibakeInNodeLocked(db);
+                if (mediaChanged || textRepaired)
+                {
+                    try
+                    {
+                        if (File.Exists(_databaseJsonPath))
+                        {
+                            FileInfo fi = new FileInfo(_databaseJsonPath);
+                            if (fi.Length > 2 * 1024 * 1024)
+                            {
+                                string backupName = "auto-before-media-extract-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json";
+                                string backupPath = Path.Combine(_backupsDir, backupName);
+                                if (!File.Exists(backupPath))
+                                {
+                                    File.Copy(_databaseJsonPath, backupPath, false);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                    SaveDatabaseDictLocked(db);
+                }
+            }
+        }
+
+        private static void HandleGetVault(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            bool isLocal = IsLocalRequest(ctx);
+            bool isAdmin = isLocal && IsAdminAuthenticated(ctx);
+            byte[] payload;
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                Dictionary<string, string> exePaths = LoadLocalExePathsLocked();
+                ImportLegacyPerFileStoreIntoDbLocked(db, exePaths);
+
+                List<object> gamesOut = new List<object>();
+                foreach (object item in AsObjectList(db["games"]))
+                {
+                    Dictionary<string, object> g = item as Dictionary<string, object>;
+                    if (g == null) continue;
+                    Dictionary<string, object> copy = new Dictionary<string, object>(g, StringComparer.Ordinal);
+                    string id = copy.ContainsKey("id") ? (copy["id"] as string) : "";
+                    if (isAdmin)
+                    {
+                        string localExe;
+                        if (!string.IsNullOrEmpty(id) && exePaths.TryGetValue(id, out localExe) && !string.IsNullOrWhiteSpace(localExe))
+                        {
+                            copy["exePath"] = localExe;
+                        }
+                    }
+                    else
+                    {
+                        copy.Remove("exePath");
+                    }
+                    gamesOut.Add(copy);
+                }
+
+                Dictionary<string, object> resObj = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    { "ok", true },
+                    { "isLocal", isLocal },
+                    { "isAdmin", isAdmin },
+                    { "games", gamesOut },
+                    { "gallery", db["gallery"] },
+                    { "settingsEntries", db["settingsEntries"] }
+                };
+                payload = Encoding.UTF8.GetBytes(CreateJsonSerializer().Serialize(resObj));
+            }
+            response.StatusCode = 200;
+            response.ContentType = "application/json; charset=utf-8";
+            response.Headers.Add("Cache-Control", "no-store");
+            response.ContentLength64 = payload.Length;
+            response.OutputStream.Write(payload, 0, payload.Length);
+        }
+
+        private static void HandleSaveVaultGame(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string body = ReadRequestBodyUtf8(ctx.Request).Trim();
+            Dictionary<string, object> gameObj = null;
+            try
+            {
+                gameObj = CreateJsonSerializer().DeserializeObject(body) as Dictionary<string, object>;
+            }
+            catch { }
+            if (gameObj == null)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Dữ liệu JSON không hợp lệ.\"}");
+                return;
+            }
+            string id = gameObj.ContainsKey("id") ? (gameObj["id"] as string) : "";
+            if (!IsSafeEntityId(id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"ID bản ghi không hợp lệ.\"}");
+                return;
+            }
+
+            string exePath = gameObj.ContainsKey("exePath") ? (gameObj["exePath"] as string) : "";
+            gameObj.Remove("exePath");
+
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                ExternalizeMediaInNodeLocked(gameObj);
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                Dictionary<string, string> exePaths = LoadLocalExePathsLocked();
+                if (!string.IsNullOrWhiteSpace(exePath))
+                {
+                    exePaths[id] = exePath.Trim();
+                }
+                else
+                {
+                    exePaths.Remove(id);
+                }
+                SaveLocalExePathsLocked(exePaths);
+
+                List<object> games = AsObjectList(db["games"]);
+                int foundIdx = -1;
+                for (int i = 0; i < games.Count; i++)
+                {
+                    Dictionary<string, object> existing = games[i] as Dictionary<string, object>;
+                    if (existing != null && existing.ContainsKey("id") && string.Equals(existing["id"] as string, id, StringComparison.Ordinal))
+                    {
+                        foundIdx = i;
+                        break;
+                    }
+                }
+                if (foundIdx >= 0) games[foundIdx] = gameObj;
+                else games.Insert(0, gameObj);
+
+                db["games"] = games;
+                SaveDatabaseDictLocked(db);
+            }
+            SendJson(response, 200, "{\"ok\":true,\"id\":\"" + JsonEscape(id) + "\"}");
+        }
+
+        private static void HandleSaveVaultGallery(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string body = ReadRequestBodyUtf8(ctx.Request).Trim();
+            Dictionary<string, object> photoObj = null;
+            try
+            {
+                photoObj = CreateJsonSerializer().DeserializeObject(body) as Dictionary<string, object>;
+            }
+            catch { }
+            if (photoObj == null)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Dữ liệu JSON không hợp lệ.\"}");
+                return;
+            }
+            string id = photoObj.ContainsKey("id") ? (photoObj["id"] as string) : "";
+            if (!IsSafeEntityId(id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"ID ảnh không hợp lệ.\"}");
+                return;
+            }
+
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                ExternalizeMediaInNodeLocked(photoObj);
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                List<object> gallery = AsObjectList(db["gallery"]);
+                int foundIdx = -1;
+                for (int i = 0; i < gallery.Count; i++)
+                {
+                    Dictionary<string, object> existing = gallery[i] as Dictionary<string, object>;
+                    if (existing != null && existing.ContainsKey("id") && string.Equals(existing["id"] as string, id, StringComparison.Ordinal))
+                    {
+                        foundIdx = i;
+                        break;
+                    }
+                }
+                if (foundIdx >= 0) gallery[foundIdx] = photoObj;
+                else gallery.Insert(0, photoObj);
+
+                db["gallery"] = gallery;
+                SaveDatabaseDictLocked(db);
+            }
+            SendJson(response, 200, "{\"ok\":true,\"id\":\"" + JsonEscape(id) + "\"}");
+        }
+
+        private static void HandleDeleteVaultListItem(HttpListenerResponse response, string listKey, string id, bool removeExePath)
+        {
+            if (!IsSafeEntityId(id))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"ID cần xóa không hợp lệ.\"}");
+                return;
+            }
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                List<object> items = AsObjectList(db[listKey]);
+                List<object> next = new List<object>();
+                foreach (object obj in items)
+                {
+                    Dictionary<string, object> d = obj as Dictionary<string, object>;
+                    string itemId = d != null && d.ContainsKey("id") ? (d["id"] as string) : "";
+                    if (!string.Equals(itemId, id, StringComparison.Ordinal))
+                    {
+                        next.Add(obj);
+                    }
+                }
+                db[listKey] = next;
+                SaveDatabaseDictLocked(db);
+
+                if (removeExePath)
+                {
+                    Dictionary<string, string> exePaths = LoadLocalExePathsLocked();
+                    if (exePaths.Remove(id))
+                    {
+                        SaveLocalExePathsLocked(exePaths);
+                    }
+                }
+            }
+            SendJson(response, 200, "{\"ok\":true}");
+        }
+
+        private static void HandleSaveVaultSetting(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            string body = ReadRequestBodyUtf8(ctx.Request).Trim();
+            Dictionary<string, object> settingObj = null;
+            try
+            {
+                settingObj = CreateJsonSerializer().DeserializeObject(body) as Dictionary<string, object>;
+            }
+            catch { }
+            if (settingObj == null)
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Dữ liệu cài đặt JSON không hợp lệ.\"}");
+                return;
+            }
+            string key = settingObj.ContainsKey("key") ? (settingObj["key"] as string) : "";
+            if (!IsSafeEntityId(key))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Khóa cài đặt không hợp lệ.\"}");
+                return;
+            }
+
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                ExternalizeMediaInNodeLocked(settingObj);
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                List<object> entries = AsObjectList(db["settingsEntries"]);
+                int foundIdx = -1;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    Dictionary<string, object> existing = entries[i] as Dictionary<string, object>;
+                    if (existing != null && existing.ContainsKey("key") && string.Equals(existing["key"] as string, key, StringComparison.Ordinal))
+                    {
+                        foundIdx = i;
+                        break;
+                    }
+                }
+                if (foundIdx >= 0) entries[foundIdx] = settingObj;
+                else entries.Add(settingObj);
+
+                db["settingsEntries"] = entries;
+                SaveDatabaseDictLocked(db);
+            }
+            SendJson(response, 200, "{\"ok\":true,\"key\":\"" + JsonEscape(key) + "\"}");
+        }
+
+        private static void HandleClearVault(HttpListenerResponse response)
+        {
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                List<object> games = AsObjectList(db["games"]);
+                List<object> gallery = AsObjectList(db["gallery"]);
+                if (games.Count > 0 || gallery.Count > 0)
+                {
+                    string snapName = "auto-before-clear-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json";
+                    string snapPath = Path.Combine(_backupsDir, snapName);
+                    if (File.Exists(_databaseJsonPath))
+                    {
+                        File.Copy(_databaseJsonPath, snapPath, true);
+                    }
+                    else
+                    {
+                        SaveJsonFileAtomic(snapPath, db);
+                    }
+                    string[] snaps = Directory.GetFiles(_backupsDir, "auto-before-clear-*.json");
+                    if (snaps.Length > 5)
+                    {
+                        Array.Sort(snaps, StringComparer.OrdinalIgnoreCase);
+                        for (int i = 0; i < snaps.Length - 5; i++)
+                        {
+                            try { File.Delete(snaps[i]); } catch { }
+                        }
+                    }
+                }
+                db["games"] = new List<object>();
+                db["gallery"] = new List<object>();
+                SaveDatabaseDictLocked(db);
+                SaveLocalExePathsLocked(new Dictionary<string, string>(StringComparer.Ordinal));
+
+                foreach (string f in Directory.GetFiles(_gamesDir, "*.json")) { try { File.Delete(f); } catch { } }
+                foreach (string f in Directory.GetFiles(_galleryDir, "*.json")) { try { File.Delete(f); } catch { } }
+            }
+            SendJson(response, 200, "{\"ok\":true}");
+        }
+
+        private static void EnsureGitIgnoreFile()
+        {
+            string gitIgnorePath = Path.Combine(_rootDir, ".gitignore");
+            string[] requiredLines = new string[]
+            {
+                "data/admin-auth.json",
+                "data/local-paths.json",
+                "data/backups/",
+                "data/games/",
+                "data/gallery/",
+                "data/settings/",
+                "*.tmp"
+            };
+            if (!File.Exists(gitIgnorePath))
+            {
+                File.WriteAllText(gitIgnorePath, string.Join("\r\n", requiredLines) + "\r\n", Encoding.UTF8);
+                return;
+            }
+            string existing = File.ReadAllText(gitIgnorePath, Encoding.UTF8);
+            StringBuilder sb = new StringBuilder(existing);
+            bool appended = false;
+            foreach (string line in requiredLines)
+            {
+                if (existing.IndexOf(line, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.AppendLine();
+                    sb.AppendLine(line);
+                    appended = true;
+                }
+            }
+            if (appended)
+            {
+                File.WriteAllText(gitIgnorePath, sb.ToString(), Encoding.UTF8);
+            }
+        }
+
+        private static string FindGitExecutable()
+        {
+            string[] candidates = new string[]
+            {
+                @"C:\Program Files\Git\cmd\git.exe",
+                @"C:\Program Files (x86)\Git\cmd\git.exe",
+                @"C:\Program Files\Git\bin\git.exe",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Git\cmd\git.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+            }
+            return "git";
+        }
+
+        private static bool RunGitCommand(string gitExe, string arguments, int timeoutMs, out int exitCode, out string stdout, out string stderr)
+        {
+            exitCode = -1;
+            stdout = "";
+            stderr = "";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = gitExe,
+                    Arguments = arguments,
+                    WorkingDirectory = _rootDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                using (Process proc = Process.Start(psi))
+                {
+                    if (proc == null)
+                    {
+                        stderr = "Không thể khởi chạy tiến trình git.";
+                        return false;
+                    }
+                    string errBuf = "";
+                    Thread errThread = new Thread(delegate ()
+                    {
+                        try { errBuf = proc.StandardError.ReadToEnd(); } catch { }
+                    });
+                    errThread.IsBackground = true;
+                    errThread.Start();
+                    stdout = proc.StandardOutput.ReadToEnd();
+                    if (!proc.WaitForExit(timeoutMs))
+                    {
+                        try { proc.Kill(); } catch { }
+                        stderr = "Quá thời gian thực thi lệnh git.";
+                        return false;
+                    }
+                    errThread.Join(1000);
+                    stderr = errBuf ?? "";
+                    exitCode = proc.ExitCode;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                stderr = ex.Message;
+                return false;
+            }
+        }
+
+        private static void HandleGitStatus(HttpListenerResponse response)
+        {
+            if (!Directory.Exists(Path.Combine(_rootDir, ".git")))
+            {
+                SendJson(response, 200, "{\"ok\":false,\"isRepo\":false,\"error\":\"Thư mục hiện tại chưa khởi tạo Git repository (.git).\"}");
+                return;
+            }
+            string gitExe = FindGitExecutable();
+            int code;
+            string stdout, stderr;
+            if (!RunGitCommand(gitExe, "status --porcelain", 8000, out code, out stdout, out stderr) || code != 0)
+            {
+                SendJson(response, 200, "{\"ok\":false,\"isRepo\":true,\"error\":\"" + JsonEscape(string.IsNullOrEmpty(stderr) ? "Không chạy được lệnh git." : stderr.Trim()) + "\"}");
+                return;
+            }
+            List<string> changes = new List<string>();
+            foreach (string line in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!string.IsNullOrWhiteSpace(line)) changes.Add(line.TrimEnd());
+            }
+            string branch = "";
+            int bCode;
+            string bOut, bErr;
+            if (RunGitCommand(gitExe, "rev-parse --abbrev-ref HEAD", 5000, out bCode, out bOut, out bErr) && bCode == 0)
+            {
+                branch = bOut.Trim();
+            }
+            string remoteUrl = "";
+            int rCode;
+            string rOut, rErr;
+            if (RunGitCommand(gitExe, "remote get-url origin", 5000, out rCode, out rOut, out rErr) && rCode == 0)
+            {
+                remoteUrl = rOut.Trim();
+            }
+            Dictionary<string, object> payload = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                { "ok", true },
+                { "isRepo", true },
+                { "branch", branch },
+                { "remoteUrl", remoteUrl },
+                { "changedCount", changes.Count },
+                { "changes", changes }
+            };
+            SendJson(response, 200, CreateJsonSerializer().Serialize(payload));
+        }
+
+        private static void HandleGitPush(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            if (!Directory.Exists(Path.Combine(_rootDir, ".git")))
+            {
+                SendJson(response, 400, "{\"ok\":false,\"error\":\"Thư mục chưa khởi tạo Git (.git).\"}");
+                return;
+            }
+
+            string body = ReadRequestBodyUtf8(ctx.Request);
+            string customMsg = ExtractJsonStringField(body, "message").Trim();
+            if (string.IsNullOrEmpty(customMsg))
+            {
+                customMsg = "Update GameVault database (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")";
+            }
+            string safeCommitMsg = customMsg.Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
+
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+                EnsureGitIgnoreFile();
+                Dictionary<string, object> db = LoadDatabaseDictLocked();
+                Dictionary<string, string> exePaths = LoadLocalExePathsLocked();
+                ImportLegacyPerFileStoreIntoDbLocked(db, exePaths);
+                if (!File.Exists(_databaseJsonPath))
+                {
+                    SaveDatabaseDictLocked(db);
+                }
+            }
+
+            string gitExe = FindGitExecutable();
+            int code;
+            string stdout, stderr;
+
+            if (!RunGitCommand(gitExe, "add -A", 120000, out code, out stdout, out stderr) || code != 0)
+            {
+                SendJson(response, 500, "{\"ok\":false,\"error\":\"" + JsonEscape("git add thất bại: " + (stderr + " " + stdout).Trim()) + "\"}");
+                return;
+            }
+
+            string statusOut = "";
+            RunGitCommand(gitExe, "status --porcelain", 15000, out code, out statusOut, out stderr);
+            bool hasChangesToCommit = !string.IsNullOrWhiteSpace(statusOut);
+
+            if (hasChangesToCommit)
+            {
+                if (!RunGitCommand(gitExe, "commit -m \"" + safeCommitMsg + "\"", 60000, out code, out stdout, out stderr) || code != 0)
+                {
+                    string errDetail = (stderr + "\n" + stdout).Trim();
+                    SendJson(response, 500, "{\"ok\":false,\"error\":\"" + JsonEscape("git commit thất bại: " + errDetail) + "\"}");
+                    return;
+                }
+            }
+
+            string branch = "main";
+            int bCode;
+            string bOut, bErr;
+            if (RunGitCommand(gitExe, "rev-parse --abbrev-ref HEAD", 5000, out bCode, out bOut, out bErr) && bCode == 0 && !string.IsNullOrWhiteSpace(bOut))
+            {
+                branch = bOut.Trim();
+            }
+
+            int uCode;
+            string uOut, uErr;
+            bool hasUpstream = RunGitCommand(gitExe, "rev-parse --abbrev-ref --symbolic-full-name @{u}", 5000, out uCode, out uOut, out uErr) && uCode == 0;
+
+            if (!hasChangesToCommit && hasUpstream)
+            {
+                int aCode;
+                string aOut, aErr;
+                if (RunGitCommand(gitExe, "rev-list --count @{u}..HEAD", 5000, out aCode, out aOut, out aErr) && aCode == 0 && aOut.Trim() == "0")
+                {
+                    SendJson(response, 200, "{\"ok\":true,\"nothingToPush\":true,\"branch\":\"" + JsonEscape(branch) + "\",\"message\":\"Không có thay đổi mới nào cần đẩy lên GitHub.\"}");
+                    return;
+                }
+            }
+
+            string pushArgs = hasUpstream ? "push" : ("push -u origin " + branch);
+            if (!RunGitCommand(gitExe, pushArgs, 300000, out code, out stdout, out stderr) || code != 0)
+            {
+                string pushErr = (stderr + "\n" + stdout).Trim();
+                SendJson(response, 502, "{\"ok\":false,\"error\":\"" + JsonEscape("git push thất bại: " + pushErr) + "\"}");
+                return;
+            }
+
+            string pushOutput = (stdout + "\n" + stderr).Trim();
+            SendJson(
+                response,
+                200,
+                "{\"ok\":true,\"nothingToPush\":false,\"committed\":" + (hasChangesToCommit ? "true" : "false") +
+                ",\"branch\":\"" + JsonEscape(branch) + "\"" +
+                ",\"commitMessage\":\"" + JsonEscape(safeCommitMsg) + "\"" +
+                ",\"output\":\"" + JsonEscape(pushOutput) + "\"}"
+            );
         }
 
         private const int MaxRemoteImageBytes = 28 * 1024 * 1024;
@@ -1063,9 +2652,19 @@ namespace GameVaultLauncher
         {
             ContextMenuStrip menu = new ContextMenuStrip();
 
-            ToolStripMenuItem openItem = new ToolStripMenuItem("Mở GameVault (" + _appUrl + ")");
+            ToolStripMenuItem openItem = new ToolStripMenuItem("Mở trang Xem (" + _appUrl + ")");
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
             openItem.Click += delegate { OpenBrowser(_appUrl); };
+
+            ToolStripMenuItem adminItem = new ToolStripMenuItem("Mở Admin Local (" + _appUrl + "admin.html)");
+            adminItem.Click += delegate { OpenBrowser(_appUrl + "admin.html"); };
+
+            ToolStripMenuItem dataFolderItem = new ToolStripMenuItem("Mở thư mục dữ liệu (data/)");
+            dataFolderItem.Click += delegate
+            {
+                EnsureDataDirectories();
+                Process.Start(new ProcessStartInfo("explorer.exe", _dataDir) { UseShellExecute = true });
+            };
 
             ToolStripMenuItem folderItem = new ToolStripMenuItem("Mở thư mục chứa web");
             folderItem.Click += delegate
@@ -1077,6 +2676,8 @@ namespace GameVaultLauncher
             exitItem.Click += delegate { Application.Exit(); };
 
             menu.Items.Add(openItem);
+            menu.Items.Add(adminItem);
+            menu.Items.Add(dataFolderItem);
             menu.Items.Add(folderItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);

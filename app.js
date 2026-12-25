@@ -12,6 +12,9 @@
   const FALLBACK_OWNED_KEY = 'gamevault_owned_fallback_v1';
   const FALLBACK_SETTINGS_KEY = 'gamevault_settings_fallback_v1';
   const PREFS_KEY = 'gamevault_prefs_v1';
+  const APP_MODE = document.body?.dataset?.appMode === 'admin' ? 'admin' : 'viewer';
+  const isAdminMode = () => APP_MODE === 'admin';
+  const isModalOpen = (id) => Boolean(typeof document !== 'undefined' && document.getElementById(id) && !document.getElementById(id).hidden);
 
   const STATUS_LABELS = {
     wishlist: 'Muốn chơi',
@@ -1506,11 +1509,18 @@
       .replace(/'/g, '&#39;');
   }
 
+  function isSafeRelativeMediaPath(value) {
+    return typeof value === 'string' && /^media\/[A-Za-z0-9._-]+$/i.test(value.trim());
+  }
+
   function sanitizeUrl(url, allowDataImage = false) {
     if (!url || typeof url !== 'string') return '';
     const trimmed = url.trim();
     if (!trimmed) return '';
-    if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(trimmed)) {
+    if (allowDataImage && isSafeRelativeMediaPath(trimmed)) {
+      return trimmed;
+    }
+    if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif|bmp|avif|svg\+xml);base64,/i.test(trimmed)) {
       return trimmed;
     }
     if (allowDataImage && /^data:image\/svg\+xml;utf8,/i.test(trimmed)) {
@@ -1576,6 +1586,9 @@
     if (!url || typeof url !== 'string') return '';
     const trimmed = url.trim();
     if (!trimmed) return '';
+    if (isSafeRelativeMediaPath(trimmed) && /\.(mp4|webm|ogg|ogv|mov|m4v)$/i.test(trimmed)) {
+      return trimmed;
+    }
     if (/^data:video\/(mp4|webm|ogg|quicktime|x-m4v);base64,/i.test(trimmed)) {
       return trimmed;
     }
@@ -1588,8 +1601,11 @@
     if (safe.startsWith('data:video/')) {
       return { kind: 'file', badge: 'Tệp máy', src: safe };
     }
+    if (isSafeRelativeMediaPath(safe)) {
+      return { kind: 'direct', badge: 'Video cục bộ', src: safe };
+    }
     try {
-      const parsed = new URL(safe);
+      const parsed = new URL(safe, window.location.href);
       const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
 
       // YouTube
@@ -2355,237 +2371,203 @@
     });
   }
 
-  // ---------- Storage Layer (IndexedDB + localStorage fallback) ----------
-  const storage = {
-    db: null,
-    useFallback: false,
+  // ---------- Storage Layer (Backend Vault API + Legacy IDB Migration Reader) ----------
+  let adminAuthPromptVisible = false;
 
-    async init() {
-      if (!('indexedDB' in window)) {
-        this.useFallback = true;
-        return;
+  async function apiJsonPost(endpoint, payload = {}) {
+    if (!isAdminMode()) {
+      throw new Error('Chế độ Xem (Chỉ đọc) không thể thay đổi dữ liệu.');
+    }
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(payload),
+    });
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch {
+      data = null;
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      if (!adminAuthPromptVisible && typeof window._onAdminSessionLost === 'function') {
+        window._onAdminSessionLost(data?.error || 'Phiên Admin đã hết hạn hoặc bị khóa.');
       }
-      try {
-        this.db = await new Promise((resolve, reject) => {
-          const req = indexedDB.open(DB_NAME, DB_VERSION);
-          req.onupgradeneeded = (e) => {
-            const db = e.target.result;
-            if (!db.objectStoreNames.contains(STORE_NAME)) {
-              db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(GALLERY_STORE_NAME)) {
-              db.createObjectStore(GALLERY_STORE_NAME, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(OWNED_STORE_NAME)) {
-              db.createObjectStore(OWNED_STORE_NAME, { keyPath: 'id' });
-            }
-            if (!db.objectStoreNames.contains(SETTINGS_STORE_NAME)) {
-              db.createObjectStore(SETTINGS_STORE_NAME, { keyPath: 'key' });
-            }
-          };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => reject(req.error);
-        });
-      } catch {
-        this.useFallback = true;
-      }
-    },
+      throw new Error(data?.error || 'Chưa đăng nhập Admin Local.');
+    }
+    if (!resp.ok || (data && data.ok === false)) {
+      throw new Error(data?.error || `Lỗi máy chủ (${resp.status}).`);
+    }
+    return data || { ok: true };
+  }
 
-    async getAll() {
-      if (this.useFallback) {
-        try {
-          return JSON.parse(localStorage.getItem(FALLBACK_KEY) || '[]');
-        } catch {
-          return [];
-        }
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.getAll();
-        req.onsuccess = () => resolve(req.result || []);
+  async function readLegacyIndexedDbSnapshot() {
+    if (!('indexedDB' in window)) return { games: [], gallery: [], owned: [], appearance: null };
+    try {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME);
+        req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
+      const readStore = (storeName) =>
+        new Promise((resolve) => {
+          if (!db.objectStoreNames.contains(storeName)) {
+            resolve([]);
+            return;
+          }
+          try {
+            const tx = db.transaction(storeName, 'readonly');
+            const req = tx.objectStore(storeName).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        });
+      const [games, gallery, owned, settingsRows] = await Promise.all([
+        readStore(STORE_NAME),
+        readStore(GALLERY_STORE_NAME),
+        readStore(OWNED_STORE_NAME),
+        readStore(SETTINGS_STORE_NAME),
+      ]);
+      db.close();
+      const appearanceRow = (settingsRows || []).find((r) => r && r.key === 'appearance');
+      return {
+        games: Array.isArray(games) ? games : [],
+        gallery: Array.isArray(gallery) ? gallery : [],
+        owned: Array.isArray(owned) ? owned : [],
+        appearance: appearanceRow?.value || null,
+      };
+    } catch {
+      return { games: [], gallery: [], owned: [], appearance: null };
+    }
+  }
+
+  const storage = {
+    _vaultCache: null,
+    _inflightVault: null,
+
+    async init() {
+      this._vaultCache = null;
+    },
+
+    async fetchVault(force = false) {
+      if (!force && this._vaultCache) return this._vaultCache;
+      if (!force && this._inflightVault) return this._inflightVault;
+      const promise = (async () => {
+        try {
+          let data = null;
+          try {
+            const resp = await fetch('/api/vault', {
+              method: 'GET',
+              credentials: 'same-origin',
+              cache: 'no-store',
+            });
+            if (resp.ok) {
+              data = await resp.json();
+            }
+          } catch {
+            // Static host fallback below
+          }
+
+          if (!data && !isAdminMode()) {
+            const staticResp = await fetch(`./data/database.json?t=${Date.now()}`, {
+              cache: 'no-store',
+            });
+            if (!staticResp.ok) throw new Error(`HTTP ${staticResp.status}`);
+            data = await staticResp.json();
+          }
+          if (!data) throw new Error('Không thể tải dữ liệu database.json');
+
+          const settingsMap = {};
+          for (const entry of data?.settingsEntries || []) {
+            if (entry && entry.key) settingsMap[entry.key] = entry.value ?? null;
+          }
+          this._vaultCache = {
+            isLocal: Boolean(data?.isLocal),
+            isAdmin: Boolean(data?.isAdmin),
+            games: Array.isArray(data?.games) ? data.games : [],
+            gallery: Array.isArray(data?.gallery) ? data.gallery : [],
+            settingsMap,
+          };
+          return this._vaultCache;
+        } finally {
+          this._inflightVault = null;
+        }
+      })();
+      this._inflightVault = promise;
+      return promise;
+    },
+
+    async getAll(force = false) {
+      const v = await this.fetchVault(force);
+      return v.games.slice();
     },
 
     async put(game) {
-      if (this.useFallback) {
-        const list = await this.getAll();
-        const idx = list.findIndex((g) => g.id === game.id);
-        if (idx >= 0) list[idx] = game;
-        else list.push(game);
-        localStorage.setItem(FALLBACK_KEY, JSON.stringify(list));
-        return;
+      await apiJsonPost('/api/vault/games', game);
+      if (this._vaultCache) {
+        const idx = this._vaultCache.games.findIndex((g) => g.id === game.id);
+        if (idx >= 0) this._vaultCache.games[idx] = game;
+        else this._vaultCache.games.unshift(game);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(game);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
 
     async remove(id) {
-      if (this.useFallback) {
-        const list = (await this.getAll()).filter((g) => g.id !== id);
-        localStorage.setItem(FALLBACK_KEY, JSON.stringify(list));
-        return;
+      await apiJsonPost('/api/vault/games/delete', { id });
+      if (this._vaultCache) {
+        this._vaultCache.games = this._vaultCache.games.filter((g) => g.id !== id);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
 
     async clearAll() {
-      if (this.useFallback) {
-        localStorage.removeItem(FALLBACK_KEY);
-        localStorage.removeItem(FALLBACK_GALLERY_KEY);
-        localStorage.removeItem(FALLBACK_OWNED_KEY);
-        return;
+      await apiJsonPost('/api/vault/clear', {});
+      if (this._vaultCache) {
+        this._vaultCache.games = [];
+        this._vaultCache.gallery = [];
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction([STORE_NAME, GALLERY_STORE_NAME, OWNED_STORE_NAME], 'readwrite');
-        tx.objectStore(STORE_NAME).clear();
-        tx.objectStore(GALLERY_STORE_NAME).clear();
-        tx.objectStore(OWNED_STORE_NAME).clear();
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
 
-    async getAllGallery() {
-      if (this.useFallback) {
-        try {
-          return JSON.parse(localStorage.getItem(FALLBACK_GALLERY_KEY) || '[]');
-        } catch {
-          return [];
-        }
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(GALLERY_STORE_NAME, 'readonly');
-        const req = tx.objectStore(GALLERY_STORE_NAME).getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => reject(req.error);
-      });
+    async getAllGallery(force = false) {
+      const v = await this.fetchVault(force);
+      return v.gallery.slice();
     },
 
     async putGallery(photo) {
-      if (this.useFallback) {
-        const list = await this.getAllGallery();
-        const idx = list.findIndex((p) => p.id === photo.id);
-        if (idx >= 0) list[idx] = photo;
-        else list.push(photo);
-        localStorage.setItem(FALLBACK_GALLERY_KEY, JSON.stringify(list));
-        return;
+      await apiJsonPost('/api/vault/gallery', photo);
+      if (this._vaultCache) {
+        const idx = this._vaultCache.gallery.findIndex((p) => p.id === photo.id);
+        if (idx >= 0) this._vaultCache.gallery[idx] = photo;
+        else this._vaultCache.gallery.unshift(photo);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(GALLERY_STORE_NAME, 'readwrite');
-        tx.objectStore(GALLERY_STORE_NAME).put(photo);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
 
     async removeGallery(id) {
-      if (this.useFallback) {
-        const list = (await this.getAllGallery()).filter((p) => p.id !== id);
-        localStorage.setItem(FALLBACK_GALLERY_KEY, JSON.stringify(list));
-        return;
+      await apiJsonPost('/api/vault/gallery/delete', { id });
+      if (this._vaultCache) {
+        this._vaultCache.gallery = this._vaultCache.gallery.filter((p) => p.id !== id);
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(GALLERY_STORE_NAME, 'readwrite');
-        tx.objectStore(GALLERY_STORE_NAME).delete(id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
 
     async getAllOwned() {
-      if (this.useFallback) {
-        try {
-          return JSON.parse(localStorage.getItem(FALLBACK_OWNED_KEY) || '[]');
-        } catch {
-          return [];
-        }
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(OWNED_STORE_NAME, 'readonly');
-        const req = tx.objectStore(OWNED_STORE_NAME).getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => reject(req.error);
-      });
+      return [];
     },
 
-    async putOwned(item) {
-      if (this.useFallback) {
-        const list = await this.getAllOwned();
-        const idx = list.findIndex((x) => x.id === item.id);
-        if (idx >= 0) list[idx] = item;
-        else list.push(item);
-        localStorage.setItem(FALLBACK_OWNED_KEY, JSON.stringify(list));
-        return;
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(OWNED_STORE_NAME, 'readwrite');
-        tx.objectStore(OWNED_STORE_NAME).put(item);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    },
+    async putOwned() {},
 
-    async removeOwned(id) {
-      if (this.useFallback) {
-        const list = (await this.getAllOwned()).filter((x) => x.id !== id);
-        localStorage.setItem(FALLBACK_OWNED_KEY, JSON.stringify(list));
-        return;
-      }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(OWNED_STORE_NAME, 'readwrite');
-        tx.objectStore(OWNED_STORE_NAME).delete(id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    },
+    async removeOwned() {},
 
     async getSetting(key) {
-      if (this.useFallback) {
-        try {
-          const all = JSON.parse(localStorage.getItem(FALLBACK_SETTINGS_KEY) || '{}');
-          return all[key] ?? null;
-        } catch {
-          return null;
-        }
-      }
-      return new Promise((resolve) => {
-        try {
-          const tx = this.db.transaction(SETTINGS_STORE_NAME, 'readonly');
-          const req = tx.objectStore(SETTINGS_STORE_NAME).get(key);
-          req.onsuccess = () => resolve(req.result ? req.result.value : null);
-          req.onerror = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
+      const v = await this.fetchVault(false);
+      return v.settingsMap[key] ?? null;
     },
 
     async putSetting(key, value) {
-      if (this.useFallback) {
-        try {
-          const all = JSON.parse(localStorage.getItem(FALLBACK_SETTINGS_KEY) || '{}');
-          all[key] = value;
-          localStorage.setItem(FALLBACK_SETTINGS_KEY, JSON.stringify(all));
-        } catch {}
-        return;
+      await apiJsonPost('/api/vault/settings', { key, value });
+      if (this._vaultCache) {
+        this._vaultCache.settingsMap[key] = value;
       }
-      return new Promise((resolve, reject) => {
-        const tx = this.db.transaction(SETTINGS_STORE_NAME, 'readwrite');
-        tx.objectStore(SETTINGS_STORE_NAME).put({ key, value });
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
     },
   };
 
@@ -2914,6 +2896,7 @@
 
   async function saveAppAppearance() {
     savePrefs();
+    if (!isAdminMode()) return;
     await storage.putSetting('appearance', {
       bgImage: sanitizeUrl(state.appearance.bgImage, true),
       bgOpacity: state.appearance.bgOpacity,
@@ -3455,7 +3438,7 @@
   async function launchGameExe(id) {
     const game = state.games.find((g) => g.id === id);
     if (!game) return;
-    const exePath = normalizeExePath(game.exePath);
+    const exePath = isAdminMode() ? normalizeExePath(game.exePath) : '';
     if (!exePath) {
       showToast('Game này chưa có đường dẫn file .exe.', 'error');
       return;
@@ -3871,7 +3854,7 @@
       .flatMap((g) => g.links || [])
       .find((l) => l && l.url)?.url;
     const primaryUrl = sanitizeUrl(game.url, false) || firstDlLink || '';
-    const exePath = normalizeExePath(game.exePath);
+    const exePath = isAdminMode() ? normalizeExePath(game.exePath) : '';
     const exeFileName = getExeFilename(exePath);
     const safeLink = primaryUrl || '#';
     const domain = primaryUrl ? getDomain(primaryUrl) : '';
@@ -3884,7 +3867,7 @@
     const coverHtml = renderCoverSrc
       ? isVideoCover
         ? `<video class="card-cover-video" autoplay muted loop playsinline preload="metadata" style="${coverStyle}"></video>`
-        : `<img class="card-cover-img${isGifCover ? ' is-gif-cover' : ''}" alt="${escapeHtml(game.title)}" decoding="async" style="${coverStyle}" />`
+        : `<img class="card-cover-img${isGifCover ? ' is-gif-cover' : ''}" alt="${escapeHtml(game.title)}" loading="lazy" decoding="async" style="${coverStyle}" />`
       : `<div class="card-cover-placeholder" style="background: ${hashGradient(game.title)}">
            <span class="placeholder-initials">${escapeHtml(getInitials(game.title))}</span>
            <span>${escapeHtml(game.platform || 'Game')}</span>
@@ -3960,9 +3943,15 @@
                   : ''
             }
           </div>
-          <button type="button" class="fav-float-btn ${game.isFavorite ? 'active' : ''}" data-action="fav" title="Yêu thích">
+          ${
+            isAdminMode()
+              ? `<button type="button" class="fav-float-btn ${game.isFavorite ? 'active' : ''}" data-action="fav" title="Yêu thích">
             ${game.isFavorite ? '♥' : '♡'}
-          </button>
+          </button>`
+              : game.isFavorite
+                ? '<span class="fav-float-btn active" title="Game yêu thích" style="cursor:default;">♥</span>'
+                : ''
+          }
         </div>
         ${ntrFlagsHtml ? `<div class="card-ntr-stack">${ntrFlagsHtml}</div>` : ''}
         ${
@@ -4108,16 +4097,23 @@
       updateSidePaginationZones();
       emptyState.hidden = false;
       if (state.games.length === 0) {
-        $('emptyTitle').textContent = 'Thư viện game của bạn đang trống';
-        $('emptyDescription').textContent =
-          'Hãy lưu đường link game yêu thích kèm ảnh bìa, ảnh chụp màn hình và tóm tắt cốt truyện tại đây.';
-        $('emptyAddBtn').hidden = false;
-        $('emptySampleBtn').hidden = false;
+        if (isAdminMode()) {
+          $('emptyTitle').textContent = 'Thư viện game của bạn đang trống';
+          $('emptyDescription').textContent =
+            'Hãy lưu đường link game yêu thích kèm ảnh bìa, ảnh chụp màn hình và tóm tắt cốt truyện tại đây.';
+          if ($('emptyAddBtn')) $('emptyAddBtn').hidden = false;
+          if ($('emptySampleBtn')) $('emptySampleBtn').hidden = false;
+        } else {
+          $('emptyTitle').textContent = 'Thư viện game hiện đang trống';
+          $('emptyDescription').textContent = 'Chưa có game nào được lưu trong kho (chế độ xem chỉ đọc).';
+          if ($('emptyAddBtn')) $('emptyAddBtn').hidden = true;
+          if ($('emptySampleBtn')) $('emptySampleBtn').hidden = true;
+        }
       } else {
         $('emptyTitle').textContent = 'Không tìm thấy game phù hợp';
         $('emptyDescription').textContent = 'Thử thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc hiện tại.';
-        $('emptyAddBtn').hidden = true;
-        $('emptySampleBtn').hidden = true;
+        if ($('emptyAddBtn')) $('emptyAddBtn').hidden = true;
+        if ($('emptySampleBtn')) $('emptySampleBtn').hidden = true;
       }
       return;
     }
@@ -5801,8 +5797,10 @@
     }
   }
 
+  let activeAutoSavePromise = null;
+
   async function performAutoSave() {
-    if ($('gameModalBackdrop').hidden || isAutoSaving) return;
+    if ($('gameModalBackdrop').hidden || isAutoSaving) return activeAutoSavePromise;
     const { error, gameObj, existing } = buildGameFromForm();
     if (error) {
       setAutoSaveStatus('⏳ Nhập Tên game để tự động lưu', 'pending');
@@ -5819,26 +5817,36 @@
 
     isAutoSaving = true;
     setAutoSaveStatus('● Đang tự động lưu...', 'saving');
-    try {
-      await persistGameRecord(gameObj, existing);
-      if (!existing) {
-        $('gameIdInput').value = gameObj.id;
-        $('gameModalTitle').textContent = 'Chỉnh sửa Game';
-        $('saveGameBtn').textContent = 'Cập nhật & Đóng';
-        $('deleteFromModalBtn').hidden = false;
-      }
-      const timeStr = new Intl.DateTimeFormat('vi-VN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      }).format(new Date());
-      setAutoSaveStatus(`✓ Đã tự động lưu (${timeStr})`, 'saved');
-    } catch (err) {
-      console.error(err);
-      setAutoSaveStatus('⚠ Lỗi tự động lưu (ảnh quá lớn)', 'pending');
-    } finally {
-      isAutoSaving = false;
+    if (!existing) {
+      $('gameIdInput').value = gameObj.id;
     }
+    const task = (async () => {
+      try {
+        await persistGameRecord(gameObj, existing);
+        if (!existing) {
+          $('gameModalTitle').textContent = 'Chỉnh sửa Game';
+          $('saveGameBtn').textContent = 'Cập nhật & Đóng';
+          $('deleteFromModalBtn').hidden = false;
+        }
+        const timeStr = new Intl.DateTimeFormat('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }).format(new Date());
+        setAutoSaveStatus(`✓ Đã tự động lưu (${timeStr})`, 'saved');
+      } catch (err) {
+        if (!existing && $('gameIdInput').value === gameObj.id && !state.games.some((g) => g.id === gameObj.id)) {
+          $('gameIdInput').value = '';
+        }
+        console.error(err);
+        setAutoSaveStatus('⚠ Lỗi tự động lưu (ảnh quá lớn)', 'pending');
+      } finally {
+        isAutoSaving = false;
+        activeAutoSavePromise = null;
+      }
+    })();
+    activeAutoSavePromise = task;
+    return task;
   }
 
   function scheduleAutoSave(delay = 380) {
@@ -6017,6 +6025,9 @@
     clearTimeout(urlSyncDebounceTimer);
     urlSyncDebounceTimer = null;
     autoSaveTimer = null;
+    if (activeAutoSavePromise) {
+      await activeAutoSavePromise.catch(() => {});
+    }
     syncPrimaryUrlToDownloadGroups({ showFeedback: false });
 
     const { error, gameObj, existing } = buildGameFromForm();
@@ -6144,12 +6155,14 @@
     $('detailTitle').textContent = game.title;
     $('detailTitle').style.fontFamily = getTitleFontFamily(game.titleFont);
     const playExeBtn = $('detailPlayExeBtn');
-    const detailExe = normalizeExePath(game.exePath);
+    const detailExe = isAdminMode() ? normalizeExePath(game.exePath) : '';
     if (playExeBtn) {
       playExeBtn.hidden = !detailExe;
       playExeBtn.title = detailExe ? `Khởi động ${detailExe}` : '';
     }
-    $('detailFavBtn').textContent = game.isFavorite ? '♥ Đã thích' : '♡ Yêu thích';
+    if ($('detailFavBtn')) {
+      $('detailFavBtn').textContent = game.isFavorite ? '♥ Đã thích' : '♡ Yêu thích';
+    }
 
     // Info Metadata Cards Grid
     const infoGridSec = $('detailInfoGridSection');
@@ -6976,6 +6989,7 @@
 
   // ---------- Actions ----------
   async function toggleFavorite(id) {
+    if (!isAdminMode()) return;
     const game = state.games.find((g) => g.id === id);
     if (!game) return;
     game.isFavorite = !game.isFavorite;
@@ -6983,12 +6997,13 @@
     await storage.put(game);
     markGamesDataDirty();
     renderGames();
-    if (state.activeDetailId === id && !$('detailModalBackdrop').hidden) {
+    if (state.activeDetailId === id && isModalOpen('detailModalBackdrop')) {
       openDetailModal(id);
     }
   }
 
   async function markGameOpened(id) {
+    if (!isAdminMode()) return;
     const game = state.games.find((g) => g.id === id);
     if (!game) return;
     game.lastOpenedAt = Date.now();
@@ -6997,6 +7012,7 @@
   }
 
   async function deleteGame(id) {
+    if (!isAdminMode()) return;
     const game = state.games.find((g) => g.id === id);
     if (!game) return;
     if (!confirm(`Bạn có chắc muốn xóa "${game.title}" khỏi kho?`)) return;
@@ -7010,6 +7026,7 @@
   }
 
   async function loadSampleData() {
+    if (!isAdminMode()) return;
     const samples = createSampleGames();
     for (const s of samples) {
       await storage.put(s);
@@ -7359,10 +7376,10 @@
 
   function showGameHoverPopover(gameId, cardEl) {
     if (
-      !$('gameModalBackdrop').hidden ||
-      !$('detailModalBackdrop').hidden ||
-      !$('photoModalBackdrop').hidden ||
-      !$('lightboxBackdrop').hidden
+      isModalOpen('gameModalBackdrop') ||
+      isModalOpen('detailModalBackdrop') ||
+      isModalOpen('photoModalBackdrop') ||
+      isModalOpen('lightboxBackdrop')
     ) {
       return;
     }
@@ -7739,68 +7756,87 @@
       });
     }
 
-    // Backup menu
+    // Backup menu (Admin only)
     const backupBtn = $('backupMenuBtn');
     const backupMenu = $('backupDropdown');
-    backupBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = backupMenu.hidden;
-      closeAllTopDropdowns(willOpen ? 'backupDropdown' : '');
-      backupMenu.hidden = !willOpen;
-      backupBtn.setAttribute('aria-expanded', String(willOpen));
-    });
-    document.addEventListener('click', (e) => {
-      if (!backupMenu.hidden && !backupMenu.contains(e.target) && e.target !== backupBtn) {
+    if (isAdminMode() && backupBtn && backupMenu) {
+      backupBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = backupMenu.hidden;
+        closeAllTopDropdowns(willOpen ? 'backupDropdown' : '');
+        backupMenu.hidden = !willOpen;
+        backupBtn.setAttribute('aria-expanded', String(willOpen));
+      });
+      document.addEventListener('click', (e) => {
+        if (!backupMenu.hidden && !backupMenu.contains(e.target) && e.target !== backupBtn) {
+          backupMenu.hidden = true;
+          backupBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      $('exportTitleListBtn')?.addEventListener('click', () => {
         backupMenu.hidden = true;
-        backupBtn.setAttribute('aria-expanded', 'false');
-      }
-    });
+        openTitleListModal();
+      });
+      $('exportJsonBtn')?.addEventListener('click', () => {
+        backupMenu.hidden = true;
+        exportJson();
+      });
+      $('importJsonBtn')?.addEventListener('click', () => {
+        backupMenu.hidden = true;
+        $('importFileInput')?.click();
+      });
+      $('syncLegacyIdbBtn')?.addEventListener('click', async () => {
+        backupMenu.hidden = true;
+        const added = await syncMissingFromLegacyIndexedDb();
+        if (added.games > 0 || added.photos > 0) {
+          await storage.fetchVault(true);
+          state.games = await storage.getAll();
+          state.galleryImages = await storage.getAllGallery();
+          markGamesDataDirty();
+          renderGames();
+          if (state.activeSection === 'gallery') renderGallerySection();
+          showToast(`Đã đồng bộ thêm ${added.games} game & ${added.photos} ảnh từ trình duyệt vào data/database.json!`, 'success');
+        } else {
+          showToast('Tất cả game trong trình duyệt đã có sẵn trong data/database.json.', 'info');
+        }
+      });
+      $('importFileInput')?.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (file) await importJsonFile(file);
+        e.target.value = '';
+      });
+      $('loadSampleBtn')?.addEventListener('click', async () => {
+        backupMenu.hidden = true;
+        await loadSampleData();
+      });
+      $('clearAllBtn')?.addEventListener('click', async () => {
+        backupMenu.hidden = true;
+        await ensureGalleryImagesLoaded();
+        if (state.games.length === 0 && state.galleryImages.length === 0) return;
+        if (!confirm('Xóa TOÀN BỘ game và hình ảnh trong thư viện? (Hệ thống sẽ lưu thêm 1 bản dự phòng tự động vào data/backups/)')) return;
+        await storage.clearAll();
+        state.games = [];
+        state.galleryImages = [];
+        markGamesDataDirty();
+        linkAuditState.items = [];
+        linkAuditState.total = 0;
+        linkAuditState.done = 0;
+        linkAuditState.skippedNonDrive = 0;
+        linkAuditState.draftUrls.clear();
+        updateAuditBadgeAndCounts();
+        renderGames();
+        if (state.activeSection === 'gallery') renderGallerySection();
+        showToast('Đã xóa toàn bộ thư viện.', 'info');
+      });
+    }
 
-    $('exportTitleListBtn')?.addEventListener('click', () => {
-      backupMenu.hidden = true;
-      openTitleListModal();
-    });
-    $('exportJsonBtn').addEventListener('click', () => {
-      backupMenu.hidden = true;
-      exportJson();
-    });
-    $('importJsonBtn').addEventListener('click', () => {
-      backupMenu.hidden = true;
-      $('importFileInput').click();
-    });
-    $('importFileInput').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (file) await importJsonFile(file);
-      e.target.value = '';
-    });
-    $('loadSampleBtn').addEventListener('click', async () => {
-      backupMenu.hidden = true;
-      await loadSampleData();
-    });
-    $('clearAllBtn').addEventListener('click', async () => {
-      backupMenu.hidden = true;
-      await ensureGalleryImagesLoaded();
-      if (state.games.length === 0 && state.galleryImages.length === 0) return;
-      if (!confirm('Xóa TOÀN BỘ game và hình ảnh trong thư viện? Hành động này không thể hoàn tác.')) return;
-      await storage.clearAll();
-      state.games = [];
-      state.galleryImages = [];
-      markGamesDataDirty();
-      linkAuditState.items = [];
-      linkAuditState.total = 0;
-      linkAuditState.done = 0;
-      linkAuditState.skippedNonDrive = 0;
-      linkAuditState.draftUrls.clear();
-      updateAuditBadgeAndCounts();
-      renderGames();
-      if (state.activeSection === 'gallery') renderGallerySection();
-      showToast('Đã xóa toàn bộ thư viện.', 'info');
-    });
-
-    // Add game buttons
-    $('addGameBtn').addEventListener('click', () => openGameModal());
-    $('emptyAddBtn').addEventListener('click', () => openGameModal());
-    $('emptySampleBtn').addEventListener('click', () => loadSampleData());
+    // Add game buttons (Admin only)
+    if (isAdminMode()) {
+      $('addGameBtn')?.addEventListener('click', () => openGameModal());
+      $('emptyAddBtn')?.addEventListener('click', () => openGameModal());
+      $('emptySampleBtn')?.addEventListener('click', () => loadSampleData());
+    }
 
     // Cards event delegation
     let cardOpenClickTimer = null;
@@ -7919,10 +7955,10 @@
       const coverWrap = e.target.closest('.card-cover-wrap');
       if (!coverWrap) return;
       if (
-        !$('gameModalBackdrop').hidden ||
-        !$('detailModalBackdrop').hidden ||
-        !$('photoModalBackdrop').hidden ||
-        !$('lightboxBackdrop').hidden ||
+        isModalOpen('gameModalBackdrop') ||
+        isModalOpen('detailModalBackdrop') ||
+        isModalOpen('photoModalBackdrop') ||
+        isModalOpen('lightboxBackdrop') ||
         !contextMenu.hidden
       ) {
         return;
@@ -7964,9 +8000,11 @@
       hideTagTooltip();
       ctxGameId = gameId;
       ctxCardEl = card;
-      $('ctxFavBtn').textContent = game.isFavorite ? '♥ Bỏ yêu thích' : '♥ Đưa vào yêu thích';
+      if ($('ctxFavBtn')) {
+        $('ctxFavBtn').textContent = game.isFavorite ? '♥ Bỏ yêu thích' : '♥ Đưa vào yêu thích';
+      }
       const hasVideos = Array.isArray(game.gameplayVideos) && game.gameplayVideos.length > 0;
-      $('ctxWatchVideoBtn').hidden = !hasVideos;
+      if ($('ctxWatchVideoBtn')) $('ctxWatchVideoBtn').hidden = !hasVideos;
 
       contextMenu.style.visibility = 'hidden';
       contextMenu.hidden = false;
@@ -8007,10 +8045,12 @@
         hideGameHoverPopover();
         openDetailModal(gameId);
       } else if (action === 'edit') {
+        if (!isAdminMode()) return;
         hideGameHoverPopover();
         const game = state.games.find((g) => g.id === gameId);
         if (game) openGameModal(game);
       } else if (action === 'fav') {
+        if (!isAdminMode()) return;
         toggleFavorite(gameId);
       }
     });
@@ -8044,7 +8084,8 @@
       stopHoverCoverVideo();
     });
 
-    // Game Modal Controls (full-screen edge-to-edge, no accidental backdrop-click close)
+    // Game Modal Controls (Admin only)
+    if (isAdminMode() && $('gameForm')) {
     $('closeGameModalBtn').addEventListener('click', closeGameModal);
     $('cancelGameModalBtn').addEventListener('click', closeGameModal);
     $('gameForm').addEventListener('submit', handleSaveGame);
@@ -9343,8 +9384,9 @@
       }
     });
 
-    // Paste image from clipboard (Game Modal, Photo Modal, or active Gallery section)
+    // Paste image from clipboard (Admin only: Game Modal, Photo Modal, or active Gallery section)
     document.addEventListener('paste', async (e) => {
+      if (!isAdminMode()) return;
       const clipboardFiles = [];
       const items = e.clipboardData?.items;
       if (items) {
@@ -9365,7 +9407,7 @@
       for (const file of clipboardFiles) {
         if (!file) break;
 
-        if (!$('gameModalBackdrop').hidden) {
+        if (isModalOpen('gameModalBackdrop')) {
           e.preventDefault();
           try {
             if (isVideoFile(file)) {
@@ -9397,7 +9439,7 @@
           break;
         }
 
-        if ($('bgSettingsModalBackdrop') && !$('bgSettingsModalBackdrop').hidden) {
+        if (isModalOpen('bgSettingsModalBackdrop')) {
           e.preventDefault();
           try {
             const dataUrl = await fileToOptimizedDataUrl(file, 1920, 0.88);
@@ -9419,7 +9461,7 @@
           break;
         }
 
-        if (!$('photoModalBackdrop').hidden) {
+        if (isModalOpen('photoModalBackdrop')) {
           e.preventDefault();
           try {
             state.photoModalSrc = await fileToOptimizedDataUrl(file);
@@ -9432,7 +9474,7 @@
           break;
         }
 
-        if (state.activeSection === 'gallery' && $('detailModalBackdrop').hidden) {
+        if (state.activeSection === 'gallery' && !isModalOpen('detailModalBackdrop')) {
           e.preventDefault();
           await batchUploadGalleryFiles([file]);
           break;
@@ -10042,57 +10084,61 @@
       renderFormVideos();
       scheduleAutoSave(0);
     });
+    } // End Admin Game Modal Controls
 
     // Detail Modal Controls
-    $('closeDetailModalBtn').addEventListener('click', closeDetailModal);
-    $('detailModalBackdrop').addEventListener('click', (e) => {
+    $('closeDetailModalBtn')?.addEventListener('click', closeDetailModal);
+    $('detailModalBackdrop')?.addEventListener('click', (e) => {
       if (e.target === $('detailModalBackdrop')) closeDetailModal();
     });
-    $('detailPlayExeBtn')?.addEventListener('click', () => {
-      if (state.activeDetailId) launchGameExe(state.activeDetailId);
-    });
-    $('detailFavBtn').addEventListener('click', () => {
-      if (state.activeDetailId) toggleFavorite(state.activeDetailId);
-    });
-    $('detailEditBtn').addEventListener('click', () => {
-      const game = state.games.find((g) => g.id === state.activeDetailId);
-      if (game) {
-        closeDetailModal();
-        openGameModal(game);
-      }
-    });
-    $('detailDeleteBtn').addEventListener('click', () => {
-      if (state.activeDetailId) deleteGame(state.activeDetailId);
-    });
+    if (isAdminMode()) {
+      $('detailPlayExeBtn')?.addEventListener('click', () => {
+        if (state.activeDetailId) launchGameExe(state.activeDetailId);
+      });
+      $('detailFavBtn')?.addEventListener('click', () => {
+        if (state.activeDetailId) toggleFavorite(state.activeDetailId);
+      });
+      $('detailEditBtn')?.addEventListener('click', () => {
+        const game = state.games.find((g) => g.id === state.activeDetailId);
+        if (game) {
+          closeDetailModal();
+          openGameModal(game);
+        }
+      });
+      $('detailDeleteBtn')?.addEventListener('click', () => {
+        if (state.activeDetailId) deleteGame(state.activeDetailId);
+      });
+    }
 
     // Lightbox Controls
-    $('lightboxCloseBtn').addEventListener('click', closeLightbox);
-    $('lightboxBackdrop').addEventListener('click', (e) => {
+    $('lightboxCloseBtn')?.addEventListener('click', closeLightbox);
+    $('lightboxBackdrop')?.addEventListener('click', (e) => {
       if (e.target === $('lightboxBackdrop')) closeLightbox();
     });
-    $('lightboxPrevBtn').addEventListener('click', () => {
+    $('lightboxPrevBtn')?.addEventListener('click', () => {
       state.lightboxIndex = (state.lightboxIndex - 1 + state.lightboxItems.length) % state.lightboxItems.length;
       updateLightbox();
     });
-    $('lightboxNextBtn').addEventListener('click', () => {
+    $('lightboxNextBtn')?.addEventListener('click', () => {
       state.lightboxIndex = (state.lightboxIndex + 1) % state.lightboxItems.length;
       updateLightbox();
     });
-    $('lightboxModeToggleBtn').addEventListener('click', () => {
+    $('lightboxModeToggleBtn')?.addEventListener('click', () => {
       state.lightboxMode = state.lightboxMode === 'all' ? 'single' : 'all';
       updateLightbox();
     });
-    $('lightboxDownloadBtn').addEventListener('click', () => {
+    $('lightboxDownloadBtn')?.addEventListener('click', () => {
       const current = state.lightboxItems[state.lightboxIndex];
       if (current) downloadImage(current.src, current.caption);
     });
 
-    // Gallery Section Controls
-    $('galleryUploadBtn').addEventListener('click', () => $('galleryBatchFileInput').click());
-    $('galleryEmptyUploadBtn').addEventListener('click', () => $('galleryBatchFileInput').click());
-    $('galleryAddUrlBtn').addEventListener('click', () => openPhotoModal());
+    // Gallery Section Controls (Admin only)
+    if (isAdminMode() && $('gallerySection')) {
+    $('galleryUploadBtn')?.addEventListener('click', () => $('galleryBatchFileInput')?.click());
+    $('galleryEmptyUploadBtn')?.addEventListener('click', () => $('galleryBatchFileInput')?.click());
+    $('galleryAddUrlBtn')?.addEventListener('click', () => openPhotoModal());
 
-    $('galleryBatchFileInput').addEventListener('change', async (e) => {
+    $('galleryBatchFileInput')?.addEventListener('change', async (e) => {
       await batchUploadGalleryFiles(e.target.files);
       e.target.value = '';
     });
@@ -10106,7 +10152,7 @@
       await saveGalleryEntriesAndNotify(result.items);
     });
 
-    $('gallerySourceTabs').addEventListener('click', (e) => {
+    $('gallerySourceTabs')?.addEventListener('click', (e) => {
       const tab = e.target.closest('.pill-tab');
       if (!tab) return;
       state.galleryFilters.source = tab.dataset.source;
@@ -10114,19 +10160,19 @@
       tab.classList.add('active');
       renderGallerySection();
     });
-    $('galleryGameFilter').addEventListener('change', (e) => {
+    $('galleryGameFilter')?.addEventListener('change', (e) => {
       state.galleryFilters.gameId = e.target.value;
       renderGallerySection();
     });
-    $('galleryTagFilter').addEventListener('change', (e) => {
+    $('galleryTagFilter')?.addEventListener('change', (e) => {
       state.galleryFilters.tag = e.target.value;
       renderGallerySection();
     });
-    $('gallerySortSelect').addEventListener('change', (e) => {
+    $('gallerySortSelect')?.addEventListener('change', (e) => {
       state.galleryFilters.sort = e.target.value;
       renderGallerySection();
     });
-    $('gallerySizeToggle').addEventListener('click', (e) => {
+    $('gallerySizeToggle')?.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-size]');
       if (!btn) return;
       state.galleryFilters.size = btn.dataset.size;
@@ -10180,15 +10226,17 @@
         }
       }
     });
+    } // End Admin Gallery Section Controls
 
-    // Photo Modal Controls
-    $('closePhotoModalBtn').addEventListener('click', closePhotoModal);
-    $('cancelPhotoModalBtn').addEventListener('click', closePhotoModal);
-    $('photoModalBackdrop').addEventListener('click', (e) => {
+    // Photo Modal Controls (Admin only)
+    if (isAdminMode() && $('photoForm')) {
+    $('closePhotoModalBtn')?.addEventListener('click', closePhotoModal);
+    $('cancelPhotoModalBtn')?.addEventListener('click', closePhotoModal);
+    $('photoModalBackdrop')?.addEventListener('click', (e) => {
       if (e.target === $('photoModalBackdrop')) closePhotoModal();
     });
-    $('photoForm').addEventListener('submit', handleSavePhotoModal);
-    $('photoPickFileBtn').addEventListener('click', () => $('photoSingleFileInput').click());
+    $('photoForm')?.addEventListener('submit', handleSavePhotoModal);
+    $('photoPickFileBtn')?.addEventListener('click', () => $('photoSingleFileInput')?.click());
     $('photoSingleFileInput').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -10230,6 +10278,7 @@
         );
       }
     });
+    } // End Admin Photo Modal Controls
 
     // Tag Meaning Floating Tooltip (hovering over any English tag shows Vietnamese meaning)
     const tagTooltip = $('tagMeaningTooltip');
@@ -10300,59 +10349,63 @@
           $('carouselGroupMenu').hidden = true;
           $('carouselGroupBtn')?.setAttribute('aria-expanded', 'false');
         }
-        if (!$('tagAutocompleteDropdown').hidden) {
+        if (isModalOpen('tagAutocompleteDropdown')) {
           hideTagAutocomplete();
           return;
         }
-        if (!$('gameContextMenu').hidden) {
+        if (isModalOpen('gameContextMenu')) {
           $('gameContextMenu').hidden = true;
           return;
         }
-        if (!$('gameHoverPopover').hidden) {
+        if (isModalOpen('gameHoverPopover')) {
           hideGameHoverPopover();
           return;
         }
-        if (!$('lightboxBackdrop').hidden) {
+        if (isModalOpen('lightboxBackdrop')) {
           closeLightbox();
           return;
         }
-        if ($('coverEditorModalBackdrop') && !$('coverEditorModalBackdrop').hidden) {
+        if (isModalOpen('coverEditorModalBackdrop')) {
           closeCoverEditorModal();
           return;
         }
-        if ($('bgSettingsModalBackdrop') && !$('bgSettingsModalBackdrop').hidden) {
+        if (isModalOpen('bgSettingsModalBackdrop')) {
           closeBgSettingsModal();
           return;
         }
-        if (!$('photoModalBackdrop').hidden) {
+        if (isModalOpen('photoModalBackdrop')) {
           closePhotoModal();
           return;
         }
-        if (!$('gameModalBackdrop').hidden) {
+        if (isModalOpen('gameModalBackdrop')) {
           closeGameModal();
           return;
         }
-        if ($('titleListModalBackdrop') && !$('titleListModalBackdrop').hidden) {
+        if (isModalOpen('titleListModalBackdrop')) {
           closeTitleListModal();
           return;
         }
-        if ($('linkAuditModalBackdrop') && !$('linkAuditModalBackdrop').hidden) {
+        if (isModalOpen('linkAuditModalBackdrop')) {
           closeLinkAuditModal();
           return;
         }
-        if (!$('detailModalBackdrop').hidden) {
+        if (isModalOpen('adminPasswordModalBackdrop')) {
+          $('adminPasswordModalBackdrop').hidden = true;
+          return;
+        }
+        if (isModalOpen('detailModalBackdrop')) {
           closeDetailModal();
           return;
         }
       }
 
-      if (!$('gameModalBackdrop').hidden && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (isModalOpen('gameModalBackdrop') && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        $('gameForm').requestSubmit();
+        $('gameForm')?.requestSubmit();
         return;
       }
 
-      if (!$('lightboxBackdrop').hidden) {
+      if (isModalOpen('lightboxBackdrop')) {
         if (state.lightboxMode === 'single') {
           if (e.key === 'ArrowLeft') $('lightboxPrevBtn').click();
           if (e.key === 'ArrowRight') $('lightboxNextBtn').click();
@@ -11540,8 +11593,406 @@
     });
   }
 
+  // ---------- Admin Local Auth & Legacy Migration ----------
+  function showAdminAuthOverlay(mode, errorText = '') {
+    const overlay = $('adminAuthOverlay');
+    const shell = $('appShell');
+    const setupForm = $('adminSetupForm');
+    const loginForm = $('adminLoginForm');
+    const errBox = $('adminAuthError');
+    const titleEl = $('adminAuthTitle');
+    const subEl = $('adminAuthSubtitle');
+    if (!overlay) return;
+
+    adminAuthPromptVisible = true;
+    if (shell) shell.hidden = true;
+    overlay.hidden = false;
+
+    if (errBox) {
+      if (errorText) {
+        errBox.textContent = errorText;
+        errBox.hidden = false;
+      } else {
+        errBox.hidden = true;
+        errBox.textContent = '';
+      }
+    }
+
+    if (mode === 'blocked') {
+      if (titleEl) titleEl.textContent = '⛔ Chỉ hỗ trợ Admin Local';
+      if (subEl) subEl.textContent = 'Trang Admin chỉ được phép truy cập trực tiếp trên máy chủ cục bộ (localhost).';
+      if (setupForm) setupForm.hidden = true;
+      if (loginForm) loginForm.hidden = true;
+    } else if (mode === 'setup') {
+      if (titleEl) titleEl.textContent = '🔐 Thiết lập mật khẩu Admin Local';
+      if (subEl) subEl.textContent = 'Lần đầu sử dụng: hãy tạo mật khẩu riêng để bảo vệ kho game khỏi bị người ngoài sửa hoặc xóa.';
+      if (setupForm) setupForm.hidden = false;
+      if (loginForm) loginForm.hidden = true;
+      setTimeout(() => $('adminSetupPwInput')?.focus(), 40);
+    } else {
+      if (titleEl) titleEl.textContent = '🛡️ Đăng nhập Admin Local';
+      if (subEl) subEl.textContent = 'Nhập mật khẩu Admin để mở khóa thêm, sửa, xóa và quản lý dữ liệu trên máy.';
+      if (setupForm) setupForm.hidden = true;
+      if (loginForm) loginForm.hidden = false;
+      setTimeout(() => $('adminLoginPwInput')?.focus(), 40);
+    }
+  }
+
+  function hideAdminAuthOverlay() {
+    adminAuthPromptVisible = false;
+    if ($('adminAuthOverlay')) $('adminAuthOverlay').hidden = true;
+    if ($('appShell')) $('appShell').hidden = false;
+  }
+
+  async function ensureAdminLocalAuthenticated() {
+    let status = null;
+    try {
+      const resp = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
+      status = await resp.json();
+    } catch {
+      showAdminAuthOverlay('blocked', 'Không kết nối được máy chủ GameVault cục bộ.');
+      return new Promise(() => {});
+    }
+
+    if (!status?.isLocal) {
+      showAdminAuthOverlay('blocked', 'Truy cập từ bên ngoài không được phép mở trang Admin.');
+      return new Promise(() => {});
+    }
+    if (status.authenticated) {
+      hideAdminAuthOverlay();
+      return true;
+    }
+
+    return new Promise((resolve) => {
+      const setupForm = $('adminSetupForm');
+      const loginForm = $('adminLoginForm');
+      const errBox = $('adminAuthError');
+      const setErr = (msg) => {
+        if (!errBox) return;
+        errBox.textContent = msg;
+        errBox.hidden = !msg;
+      };
+
+      const onSetup = async (e) => {
+        e.preventDefault();
+        setErr('');
+        const pw = $('adminSetupPwInput')?.value || '';
+        const cf = $('adminSetupConfirmInput')?.value || '';
+        if (pw.length < 4) {
+          setErr('Mật khẩu Admin phải có ít nhất 4 ký tự.');
+          return;
+        }
+        if (pw !== cf) {
+          setErr('Mật khẩu nhập lại không khớp.');
+          return;
+        }
+        try {
+          const r = await fetch('/api/auth/setup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ password: pw }),
+          });
+          const d = await r.json();
+          if (!r.ok || !d.ok) {
+            setErr(d?.error || 'Không thể thiết lập mật khẩu Admin.');
+            return;
+          }
+          if ($('adminSetupPwInput')) $('adminSetupPwInput').value = '';
+          if ($('adminSetupConfirmInput')) $('adminSetupConfirmInput').value = '';
+          hideAdminAuthOverlay();
+          resolve(true);
+        } catch {
+          setErr('Lỗi kết nối khi lưu mật khẩu Admin.');
+        }
+      };
+
+      const onLogin = async (e) => {
+        e.preventDefault();
+        setErr('');
+        const pw = $('adminLoginPwInput')?.value || '';
+        if (!pw) {
+          setErr('Vui lòng nhập mật khẩu Admin.');
+          return;
+        }
+        try {
+          const r = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ password: pw }),
+          });
+          const d = await r.json();
+          if (!r.ok || !d.ok) {
+            setErr(d?.error || 'Mật khẩu không đúng.');
+            return;
+          }
+          if ($('adminLoginPwInput')) $('adminLoginPwInput').value = '';
+          hideAdminAuthOverlay();
+          resolve(true);
+        } catch {
+          setErr('Lỗi kết nối khi đăng nhập Admin.');
+        }
+      };
+
+      if (setupForm) setupForm.onsubmit = onSetup;
+      if (loginForm) loginForm.onsubmit = onLogin;
+
+      showAdminAuthOverlay(status.configured ? 'login' : 'setup');
+    });
+  }
+
+  function bindAdminAuthControls() {
+    window._onAdminSessionLost = (msg) => {
+      state.games = [];
+      state.galleryImages = [];
+      storage._vaultCache = null;
+      ensureAdminLocalAuthenticated().then(() => {
+        window.location.reload();
+      });
+      if ($('adminAuthError') && msg) {
+        $('adminAuthError').textContent = msg;
+        $('adminAuthError').hidden = false;
+      }
+    };
+
+    $('adminLockBtn')?.addEventListener('click', async () => {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch {}
+      state.games = [];
+      state.galleryImages = [];
+      storage._vaultCache = null;
+      showToast('Đã khóa phiên Admin Local.', 'info');
+      await ensureAdminLocalAuthenticated();
+      window.location.reload();
+    });
+
+    const gitPushBtn = $('gitPushBtn');
+    gitPushBtn?.addEventListener('click', async () => {
+      if (gitPushBtn.disabled) return;
+      const origHtml = gitPushBtn.innerHTML;
+      gitPushBtn.disabled = true;
+      gitPushBtn.classList.add('is-pushing');
+      gitPushBtn.textContent = '⏳ Đang Push...';
+      try {
+        const nowStr = new Intl.DateTimeFormat('vi-VN', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }).format(new Date());
+        const res = await apiJsonPost('/api/git/push', {
+          message: `Update GameVault data (${nowStr})`,
+        });
+        if (res.nothingToPush) {
+          showToast(res.message || 'Không có thay đổi mới cần Git Push.', 'info');
+        } else {
+          showToast(`🚀 Đã Git Push thành công lên nhánh ${res.branch || 'main'}!`, 'success');
+        }
+      } catch (err) {
+        showToast(`Lỗi Git Push: ${err?.message || 'Không thể đẩy lên remote.'}`, 'error');
+      } finally {
+        gitPushBtn.disabled = false;
+        gitPushBtn.classList.remove('is-pushing');
+        gitPushBtn.innerHTML = origHtml;
+      }
+    });
+
+    const pwBackdrop = $('adminPasswordModalBackdrop');
+    const closePwModal = () => {
+      if (pwBackdrop) pwBackdrop.hidden = true;
+    };
+    $('adminChangePwBtn')?.addEventListener('click', () => {
+      $('adminPasswordForm')?.reset();
+      if (pwBackdrop) pwBackdrop.hidden = false;
+      setTimeout(() => $('curAdminPwInput')?.focus(), 30);
+    });
+    $('closeAdminPasswordModalBtn')?.addEventListener('click', closePwModal);
+    $('cancelAdminPasswordBtn')?.addEventListener('click', closePwModal);
+    pwBackdrop?.addEventListener('click', (e) => {
+      if (e.target === pwBackdrop) closePwModal();
+    });
+    $('adminPasswordForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const curPw = $('curAdminPwInput')?.value || '';
+      const newPw = $('newAdminPwInput')?.value || '';
+      const cfPw = $('confirmNewAdminPwInput')?.value || '';
+      if (newPw.length < 4) {
+        showToast('Mật khẩu mới phải có ít nhất 4 ký tự.', 'error');
+        return;
+      }
+      if (newPw !== cfPw) {
+        showToast('Mật khẩu mới nhập lại không khớp.', 'error');
+        return;
+      }
+      try {
+        await apiJsonPost('/api/auth/change-password', {
+          currentPassword: curPw,
+          newPassword: newPw,
+        });
+        closePwModal();
+        showToast('Đã đổi mật khẩu Admin Local thành công!', 'success');
+      } catch (err) {
+        showToast(err.message || 'Không thể đổi mật khẩu.', 'error');
+      }
+    });
+  }
+
+  async function syncMissingFromLegacyIndexedDb() {
+    if (!isAdminMode()) return { games: 0, photos: 0 };
+    const legacy = await readLegacyIndexedDbSnapshot();
+    const existingGameIds = new Set((state.games || []).map((g) => g?.id).filter(Boolean));
+    const existingPhotoIds = new Set((state.galleryImages || []).map((p) => p?.id).filter(Boolean));
+    let games = 0;
+    let photos = 0;
+
+    for (const g of legacy.games) {
+      if (!g || !g.title) continue;
+      const id = g.id || generateId();
+      if (existingGameIds.has(id)) continue;
+      const obj = { ...g, id };
+      applyLinkDerivedTagsToRecord(obj);
+      await storage.put(obj);
+      existingGameIds.add(id);
+      games++;
+    }
+    for (const item of legacy.owned) {
+      if (!item || !item.title || !item.exePath) continue;
+      const id = item.id || generateId();
+      if (existingGameIds.has(id)) continue;
+      await storage.put({
+        id,
+        title: item.title,
+        titleFont: 'default',
+        url: '',
+        exePath: normalizeExePath(item.exePath),
+        platform: 'PC',
+        status: 'completed',
+        language: '',
+        isAdult18: false,
+        playtime: '',
+        version: '',
+        author: '',
+        updateDate: '',
+        fileSize: '',
+        downloadGroups: [],
+        rating: 0,
+        tags: [],
+        notes: item.notes || '',
+        coverImage: sanitizeCoverMediaUrl(item.coverImage),
+        gallery: [],
+        gameplayVideos: [],
+        extraLinks: [],
+        isFavorite: false,
+        createdAt: item.createdAt || Date.now(),
+        updatedAt: item.updatedAt || Date.now(),
+        lastOpenedAt: item.lastPlayedAt || null,
+      });
+      existingGameIds.add(id);
+      games++;
+    }
+    for (const p of legacy.gallery) {
+      if (!p || !p.src) continue;
+      const id = p.id || generateId();
+      if (existingPhotoIds.has(id)) continue;
+      await storage.putGallery({ ...p, id });
+      existingPhotoIds.add(id);
+      photos++;
+    }
+    return { games, photos };
+  }
+
+  async function migrateLegacyIndexedDbToBackendIfNeeded() {
+    if (!isAdminMode()) return false;
+    try {
+      if (localStorage.getItem('gv_backend_migrated_v1') === '1') return false;
+    } catch {}
+
+    const legacy = await readLegacyIndexedDbSnapshot();
+    const hasLegacyData =
+      legacy.games.length > 0 ||
+      legacy.gallery.length > 0 ||
+      legacy.owned.length > 0 ||
+      Boolean(legacy.appearance && legacy.appearance.bgImage);
+
+    if (!hasLegacyData) {
+      try {
+        localStorage.setItem('gv_backend_migrated_v1', '1');
+      } catch {}
+      return false;
+    }
+
+    let migratedGames = 0;
+    let migratedPhotos = 0;
+    for (const g of legacy.games) {
+      if (!g || !g.title) continue;
+      const obj = { ...g, id: g.id || generateId() };
+      applyLinkDerivedTagsToRecord(obj);
+      await storage.put(obj);
+      migratedGames++;
+    }
+    for (const item of legacy.owned) {
+      if (!item || !item.title || !item.exePath) continue;
+      await storage.put({
+        id: item.id || generateId(),
+        title: item.title,
+        titleFont: 'default',
+        url: '',
+        exePath: normalizeExePath(item.exePath),
+        platform: 'PC',
+        status: 'completed',
+        language: '',
+        isAdult18: false,
+        playtime: '',
+        version: '',
+        author: '',
+        updateDate: '',
+        fileSize: '',
+        downloadGroups: [],
+        rating: 0,
+        tags: [],
+        notes: item.notes || '',
+        coverImage: sanitizeCoverMediaUrl(item.coverImage),
+        gallery: [],
+        gameplayVideos: [],
+        extraLinks: [],
+        isFavorite: false,
+        createdAt: item.createdAt || Date.now(),
+        updatedAt: item.updatedAt || Date.now(),
+        lastOpenedAt: item.lastPlayedAt || null,
+      });
+      migratedGames++;
+    }
+    for (const p of legacy.gallery) {
+      if (!p || !p.src) continue;
+      await storage.putGallery({ ...p, id: p.id || generateId() });
+      migratedPhotos++;
+    }
+    if (legacy.appearance) {
+      await storage.putSetting('appearance', legacy.appearance);
+    }
+    try {
+      localStorage.setItem('gv_backend_migrated_v1', '1');
+    } catch {}
+    if (migratedGames > 0 || migratedPhotos > 0) {
+      showToast(`Đã đồng bộ ${migratedGames} game & ${migratedPhotos} ảnh cũ sang Backend (thư mục data/)!`, 'success');
+    }
+    return migratedGames > 0 || migratedPhotos > 0 || Boolean(legacy.appearance);
+  }
+
   // ---------- Bootstrap ----------
   async function init() {
+    loadPrefs();
+    await storage.init();
+
+    if (isAdminMode()) {
+      bindAdminAuthControls();
+      await ensureAdminLocalAuthenticated();
+    }
+
     let prevBootStage = '';
     try {
       prevBootStage = localStorage.getItem('gv_boot_stage') || '';
@@ -11550,67 +12001,24 @@
     const hasSafeQuery = typeof window !== 'undefined' && /[?&]safemode=1(?:&|$)/i.test(window.location.search || '');
     safeBootRecoveryMode = prevBootStage === 'booting' || hasSafeQuery;
 
-    loadPrefs();
-    await storage.init();
+    const vaultCheck = await storage.fetchVault(true);
+    if (isAdminMode() && vaultCheck.games.length === 0 && vaultCheck.gallery.length === 0) {
+      const didMigrate = await migrateLegacyIndexedDbToBackendIfNeeded();
+      if (didMigrate) {
+        await storage.fetchVault(true);
+      }
+    }
 
-    let ownedAlreadyMigrated = false;
-    try {
-      ownedAlreadyMigrated = localStorage.getItem('gv_owned_migrated_v1') === '1';
-    } catch {}
-
-    const [, gamesLoaded, legacyOwned] = await Promise.all([
+    const [, gamesLoaded] = await Promise.all([
       loadAppAppearance(),
       storage.getAll(),
-      ownedAlreadyMigrated ? Promise.resolve([]) : storage.getAllOwned().catch(() => []),
     ]);
 
     state.games = Array.isArray(gamesLoaded) ? gamesLoaded : [];
 
-    if (!ownedAlreadyMigrated && Array.isArray(legacyOwned) && legacyOwned.length > 0) {
-      for (const item of legacyOwned) {
-        if (!item || !item.title || !item.exePath) continue;
-        const migrated = {
-          id: item.id || generateId(),
-          title: item.title,
-          titleFont: 'default',
-          url: '',
-          exePath: normalizeExePath(item.exePath),
-          platform: 'PC',
-          status: 'completed',
-          language: '',
-          isAdult18: false,
-          playtime: '',
-          version: '',
-          author: '',
-          updateDate: '',
-          fileSize: '',
-          downloadGroups: [],
-          rating: 0,
-          tags: [],
-          notes: item.notes || '',
-          coverImage: sanitizeCoverMediaUrl(item.coverImage),
-          gallery: [],
-          gameplayVideos: [],
-          extraLinks: [],
-          isFavorite: false,
-          createdAt: item.createdAt || Date.now(),
-          updatedAt: item.updatedAt || Date.now(),
-          lastOpenedAt: item.lastPlayedAt || null,
-        };
-        await storage.put(migrated);
-        state.games.unshift(migrated);
-        await storage.removeOwned(item.id);
-      }
-    }
-    if (!ownedAlreadyMigrated) {
-      try {
-        localStorage.setItem('gv_owned_migrated_v1', '1');
-      } catch {}
-    }
-
     const derivedModified = [];
     for (const g of state.games) {
-      if (applyLinkDerivedTagsToRecord(g)) {
+      if (isAdminMode() && applyLinkDerivedTagsToRecord(g)) {
         derivedModified.push(g);
       }
     }
@@ -11619,13 +12027,18 @@
     bindLinkAuditEvents();
     bindTitleListEvents();
     renderGames();
+    try {
+      localStorage.setItem('gv_boot_stage', 'ok');
+    } catch {}
     scheduleUsedTitleFontsLoad(state.games);
 
     const idleWarm = () => {
       getTagBatchLookup();
       getBaseCatalogIndex();
-      for (const g of derivedModified) {
-        storage.put(g).catch(() => {});
+      if (isAdminMode()) {
+        for (const g of derivedModified) {
+          storage.put(g).catch(() => {});
+        }
       }
     };
     if (typeof requestIdleCallback === 'function') {
@@ -11642,11 +12055,6 @@
         );
       }, 350);
     }
-    setTimeout(() => {
-      try {
-        localStorage.setItem('gv_boot_stage', 'ok');
-      } catch {}
-    }, 3000);
   }
 
   init();

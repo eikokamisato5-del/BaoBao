@@ -1,0 +1,8 @@
+# Private local Admin credentials, local .exe paths, and backups (NEVER push to GitHub)
+data/admin-auth.json
+data/local-paths.json
+data/backups/
+data/games/
+data/gallery/
+data/settings/
+*.tmp

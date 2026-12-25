@@ -109,7 +109,7 @@ Write-Host "Compiling GameVault.exe..."
 & $csc /nologo /target:winexe /optimize+ /utf8output `
   "/win32icon:$icoPath" `
   "/out:$exePath" `
-  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
   "$csPath"
 
 if ($LASTEXITCODE -ne 0) {
