@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kho Nhà Yashiro — Kho Lưu Trữ Link Game &amp; Hình Ảnh Cá Nhân</title>
+  <link rel="icon" type="image/png" href="logo-yashiro.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="styles.css?v=20261224b" />
+</head>
+<body>
+  <!-- Custom Wallpaper Background Layer -->
+  <div class="app-bg-layer" id="appBgLayer" hidden>
+    <img id="appBgImage" alt="" />
+    <div class="app-bg-scrim" id="appBgScrim"></div>
+  </div>
+
+  <!-- Interactive Sakura Petals Canvas -->
+  <canvas id="sakuraFxCanvas" class="sakura-fx-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <img src="logo-yashiro.png" alt="Logo Kho Nhà Yashiro" class="brand-logo-img" />
+          </div>
+          <div>
+            <h1 class="brand-title">Kho Nhà Yashiro</h1>
+            <p class="brand-subtitle">Kho lưu trữ link game &amp; hình ảnh cá nhân</p>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.35-4.35"></path>
+          </svg>
+          <input
+            type="search"
+            id="searchInput"
+            class="search-input"
+            placeholder="Tìm tên game (giống ≥ 50% là hiện), thể loại, link, cốt truyện... (Ctrl+K)"
+            autocomplete="off"
+          />
+          <kbd class="search-kbd">/</kbd>
+        </div>
+
+        <button type="button" class="topbar-fav-btn" id="navFavoritesTab" title="Xem kho game yêu thích">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+          </svg>
+          <span>Game Yêu Thích</span>
+          <span class="nav-count" id="navFavCount">0</span>
+        </button>
+
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="auditLinksBtn" title="Kiểm tra tổng thể toàn bộ link và tên game">
+            <span>🔍 Kiểm tra link</span>
+            <span class="audit-btn-badge" id="auditBtnBadge" hidden>0</span>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-sm" id="bgSettingsBtn" title="Thêm hình nền &amp; hiệu ứng hoa anh đào">
+            <span>🖼 Hình nền</span>
+          </button>
+
+          <button type="button" class="btn btn-ghost btn-icon" id="themeToggleBtn" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện Sáng / Tối">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+
+          <div class="dropdown-wrap">
+            <button type="button" class="btn btn-secondary" id="backupMenuBtn" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Sao lưu</span>
+            </button>
+            <div class="dropdown-menu" id="backupDropdown" hidden>
+              <button type="button" class="dropdown-item" id="exportTitleListBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="8" y1="6" x2="21" y2="6"></line>
+                  <line x1="8" y1="12" x2="21" y2="12"></line>
+                  <line x1="8" y1="18" x2="21" y2="18"></line>
+                  <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                  <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                  <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                </svg>
+                Tổng hợp tên tất cả game
+              </button>
+              <button type="button" class="dropdown-item" id="exportJsonBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                Xuất file sao lưu (.json)
+              </button>
+              <button type="button" class="dropdown-item" id="importJsonBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                Nhập từ file sao lưu (.json)
+              </button>
+              <div class="dropdown-divider"></div>
+              <button type="button" class="dropdown-item" id="loadSampleBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg>
+                Thêm dữ liệu mẫu
+              </button>
+              <button type="button" class="dropdown-item danger" id="clearAllBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+                Xóa toàn bộ thư viện
+              </button>
+            </div>
+            <input type="file" id="importFileInput" accept=".json,application/json" hidden />
+          </div>
+
+          <button type="button" class="btn btn-primary" id="addGameBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>Thêm Game</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-container">
+      <!-- Primary Section Switcher -->
+      <nav class="main-nav-tabs" aria-label="Phân loại kho game">
+        <button type="button" class="main-nav-tab active" id="navGamesTab" data-section="games">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="6" width="20" height="12" rx="4"></rect>
+            <path d="M6 12h4"></path>
+            <path d="M8 10v4"></path>
+            <circle cx="15" cy="13" r="1"></circle>
+            <circle cx="17.5" cy="11" r="1"></circle>
+          </svg>
+          <span>Kho Game</span>
+          <span class="nav-count" id="navGamesCount">0</span>
+        </button>
+
+        <div class="dropdown-wrap nav-dropdown-wrap">
+          <button type="button" class="main-nav-tab" id="navViTab" aria-expanded="false" aria-haspopup="true">
+            <span id="navViLabel">Game Việt Hóa</span>
+            <span class="nav-count" id="navViCount">0</span>
+            <span class="nav-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="dropdown-menu nav-dropdown-menu" id="navViMenu" hidden>
+            <button type="button" class="dropdown-item" data-lang-filter="vi:all">
+              <span>🇻🇳 Tất cả Game Việt Hóa</span>
+              <span class="nav-sub-count" data-lang-count="vi:all">0</span>
+            </button>
+            <button type="button" class="dropdown-item" data-lang-filter="vi:18">
+              <span>🔞 Game 18+ Việt Hóa</span>
+              <span class="nav-sub-count" data-lang-count="vi:18">0</span>
+            </button>
+            <button type="button" class="dropdown-item" data-lang-filter="vi:pc">
+              <span>💻 Game PC Việt Hóa</span>
+              <span class="nav-sub-count" data-lang-count="vi:pc">0</span>
+            </button>
+            <button type="button" class="dropdown-item" data-lang-filter="vi:android">
+              <span>📱 Game Android Việt Hóa</span>
+              <span class="nav-sub-count" data-lang-count="vi:android">0</span>
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <div id="gamesSection">
+
+      <!-- Filters & Controls Toolbar -->
+      <section class="toolbar" aria-label="Bộ lọc và sắp xếp">
+        <div class="filter-group">
+          <div class="pill-tabs" id="statusFilterTabs" role="tablist">
+            <button type="button" class="pill-tab active" data-status="all">Tất cả</button>
+            <button type="button" class="pill-tab" data-status="favorite">♥ Yêu thích</button>
+            <button type="button" class="pill-tab" data-status="playing">Đang chơi</button>
+            <button type="button" class="pill-tab" data-status="developing">Đang phát triển</button>
+            <button type="button" class="pill-tab" data-status="ended">Đã End</button>
+            <button type="button" class="pill-tab" data-status="wishlist">Muốn chơi</button>
+            <button type="button" class="pill-tab" data-status="completed">Hoàn thành</button>
+            <button type="button" class="pill-tab" data-status="archived">Lưu trữ</button>
+          </div>
+        </div>
+
+        <div class="toolbar-right">
+          <select id="platformFilter" class="select-control" aria-label="Lọc theo nền tảng">
+            <option value="all">Mọi nền tảng</option>
+            <option value="PC">PC</option>
+            <option value="Android">Android</option>
+            <option value="Web">Web Game</option>
+            <option value="Steam">Steam</option>
+            <option value="Epic">Epic Games</option>
+            <option value="Mobile">Mobile</option>
+            <option value="Console">Console / Switch</option>
+            <option value="Khác">Khác</option>
+          </select>
+
+          <select id="sortSelect" class="select-control" aria-label="Sắp xếp">
+            <option value="newest">Mới thêm nhất</option>
+            <option value="oldest">Cũ nhất</option>
+            <option value="title">Tên A → Z</option>
+            <option value="rating">Đánh giá cao nhất</option>
+            <option value="recent_open">Mở gần đây</option>
+          </select>
+
+          <div class="view-toggle" id="viewToggle" role="group" aria-label="Chế độ hiển thị">
+            <button type="button" class="view-btn active" id="gridViewBtn" data-view="grid" title="Dạng lưới chuẩn (Grid)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+            </button>
+            <button type="button" class="view-btn" id="portraitViewBtn" data-view="portrait" title="Dạng thẻ dọc (Poster 3:4)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="4" y="3" width="6.5" height="18" rx="1.5"></rect>
+                <rect x="13.5" y="3" width="6.5" height="18" rx="1.5"></rect>
+              </svg>
+            </button>
+            <button type="button" class="view-btn" id="listViewBtn" data-view="list" title="Dạng thẻ ngang (Danh sách)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+            </button>
+            <button type="button" class="view-btn" id="carouselViewBtn" data-view="carousel" title="Dạng hàng ngang (Cuộn ngang)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="7" y="5" width="10" height="14" rx="1.5"></rect>
+                <path d="M2 7v10"></path>
+                <path d="M22 7v10"></path>
+              </svg>
+            </button>
+            <button type="button" class="view-btn" id="compactViewBtn" data-view="compact" title="Lưới thu gọn (Nhiều cột)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="9.75" y="3" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="16.5" y="3" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="3" y="9.75" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="9.75" y="9.75" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="16.5" y="9.75" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="3" y="16.5" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="9.75" y="16.5" width="4.5" height="4.5" rx="0.8"></rect>
+                <rect x="16.5" y="16.5" width="4.5" height="4.5" rx="0.8"></rect>
+              </svg>
+            </button>
+          </div>
+
+          <div class="dropdown-wrap" id="carouselGroupWrap">
+            <button type="button" class="select-control carousel-group-btn" id="carouselGroupBtn" aria-expanded="false" aria-haspopup="true" title="Phân loại / chia nhóm theo thể loại">
+              <span id="carouselGroupBtnLabel">Nhóm thể loại: Không</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+            <div class="dropdown-menu carousel-group-menu" id="carouselGroupMenu" hidden>
+              <div class="carousel-group-modes">
+                <button type="button" class="dropdown-item active" data-group-mode="none">✕ Không chia nhóm (Mặc định)</button>
+                <button type="button" class="dropdown-item" data-group-mode="all">☷ Chia theo tất cả thể loại</button>
+              </div>
+              <div class="dropdown-divider"></div>
+              <div class="carousel-group-search-wrap">
+                <input type="search" id="carouselGroupSearchInput" placeholder="Tìm thể loại để chia nhóm..." autocomplete="off" />
+              </div>
+              <div class="carousel-group-list" id="carouselGroupTagList"></div>
+              <div class="carousel-group-footer">
+                <button type="button" class="btn-link" id="carouselGroupClearBtn">Bỏ chọn hết</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Active Tag Cloud (if tags exist) -->
+      <div class="active-filters-bar" id="activeFiltersBar" hidden>
+        <span class="active-filters-text" id="activeFiltersText"></span>
+        <button type="button" class="btn-link" id="resetFiltersBtn">Đặt lại bộ lọc</button>
+      </div>
+
+      <!-- Games Pagination Top -->
+      <nav id="gamesPaginationTop" class="games-pagination games-pagination-top" aria-label="Phân trang kho game phía trên" hidden></nav>
+
+      <!-- Games Grid / List -->
+      <section id="gamesContainer" class="games-grid" aria-live="polite"></section>
+
+      <!-- Games Pagination -->
+      <nav id="gamesPagination" class="games-pagination" aria-label="Phân trang kho game" hidden></nav>
+
+      <!-- Empty State -->
+      <section id="emptyState" class="empty-state" hidden>
+        <div class="empty-illustration" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="2" y="6" width="20" height="12" rx="4"></rect>
+            <path d="M6 12h4"></path>
+            <path d="M8 10v4"></path>
+            <circle cx="15" cy="13" r="1"></circle>
+            <circle cx="17.5" cy="11" r="1"></circle>
+          </svg>
+        </div>
+        <h2 id="emptyTitle">Thư viện game của bạn đang trống</h2>
+        <p id="emptyDescription">Hãy lưu đường link game yêu thích kèm ảnh bìa, ảnh chụp màn hình và tóm tắt cốt truyện tại đây.</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary" id="emptyAddBtn">+ Thêm game đầu tiên</button>
+          <button type="button" class="btn btn-secondary" id="emptySampleBtn">Nạp vài game mẫu</button>
+        </div>
+      </section>
+      </div>
+
+      <!-- Image Gallery Section -->
+      <section id="gallerySection" hidden>
+        <!-- Quick Drop / Upload Banner -->
+        <div class="gallery-upload-banner" id="galleryDropBanner" tabindex="0">
+          <div class="gallery-upload-info">
+            <div class="gallery-upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </div>
+            <div>
+              <h2>Thư viện ảnh Kho Nhà Yashiro</h2>
+              <p>Kéo &amp; thả nhiều ảnh từ máy hoặc trang web khác vào đây, hoặc nhấn <strong>Ctrl+V</strong> để dán ảnh trực tiếp. Tự động gom cả ảnh bìa &amp; screenshot từ Kho Game.</p>
+            </div>
+          </div>
+          <div class="gallery-upload-actions">
+            <button type="button" class="btn btn-secondary" id="galleryAddUrlBtn">🔗 Thêm từ URL</button>
+            <button type="button" class="btn btn-primary" id="galleryUploadBtn">+ Tải ảnh lên</button>
+            <input type="file" id="galleryBatchFileInput" accept="image/*" multiple hidden />
+          </div>
+        </div>
+
+        <!-- Gallery Toolbar -->
+        <div class="toolbar gallery-toolbar">
+          <div class="pill-tabs" id="gallerySourceTabs" role="tablist">
+            <button type="button" class="pill-tab active" data-source="all">Tất cả ảnh</button>
+            <button type="button" class="pill-tab" data-source="standalone">Ảnh tải riêng</button>
+            <button type="button" class="pill-tab" data-source="game">Ảnh từ Game</button>
+            <button type="button" class="pill-tab" data-source="favorite">♥ Yêu thích</button>
+          </div>
+
+          <div class="toolbar-right">
+            <select id="galleryGameFilter" class="select-control" aria-label="Lọc theo game">
+              <option value="all">Tất cả nguồn / Game</option>
+            </select>
+            <select id="galleryTagFilter" class="select-control" aria-label="Lọc theo tag ảnh">
+              <option value="all">Mọi tag ảnh</option>
+            </select>
+            <select id="gallerySortSelect" class="select-control" aria-label="Sắp xếp ảnh">
+              <option value="newest">Mới nhất</option>
+              <option value="oldest">Cũ nhất</option>
+              <option value="title">Tiêu đề A → Z</option>
+            </select>
+            <div class="view-toggle" id="gallerySizeToggle" role="group" aria-label="Kích thước lưới ảnh">
+              <button type="button" class="view-btn" data-size="compact" title="Lưới nhỏ">S</button>
+              <button type="button" class="view-btn active" data-size="normal" title="Lưới vừa">M</button>
+              <button type="button" class="view-btn" data-size="large" title="Lưới lớn">L</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="galleryGrid" class="photo-gallery-grid" aria-live="polite"></div>
+
+        <div id="galleryEmptyState" class="empty-state" hidden>
+          <div class="empty-illustration" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+          </div>
+          <h2 id="galleryEmptyTitle">Chưa có hình ảnh nào</h2>
+          <p id="galleryEmptyDesc">Tải lên ảnh chụp màn hình, wallpaper, fanart hoặc thêm game có ảnh bìa để hiển thị tại đây.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary" id="galleryEmptyUploadBtn">+ Tải ảnh đầu tiên</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Clickable Side Margins for Previous / Next Page -->
+  <button
+    type="button"
+    class="side-page-zone side-page-prev"
+    id="sidePagePrevZone"
+    hidden
+    aria-label="Bấm khoảng trống bên trái để về trang trước"
+  ></button>
+  <button
+    type="button"
+    class="side-page-zone side-page-next"
+    id="sidePageNextZone"
+    hidden
+    aria-label="Bấm khoảng trống bên phải để sang trang tiếp theo"
+  ></button>
+
+  <!-- Add / Edit Game Modal -->
+  <div class="modal-backdrop modal-backdrop-full" id="gameModalBackdrop" hidden>
+    <div class="modal modal-editor" role="dialog" aria-modal="true" aria-labelledby="gameModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="gameModalTitle">Thêm Game Mới</h2>
+          <p class="modal-subtitle">Mẹo: Dán ảnh bằng <strong>Ctrl+V</strong> • Kéo thả nhiều ảnh vào mục Ảnh đi kèm • <strong>Ctrl+Enter</strong> để lưu nhanh</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeGameModalBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <form id="gameForm" class="modal-form">
+        <div class="modal-body">
+          <input type="hidden" id="gameIdInput" />
+
+          <!-- Quick Structured Info Paste (Auto-fill form fields) -->
+          <div class="smart-fill-bar" id="smartFillBar">
+            <div class="smart-fill-head">
+              <div class="smart-fill-title-wrap">
+                <span class="smart-fill-icon" aria-hidden="true">⚡</span>
+                <div>
+                  <strong>Dán nhanh toàn bộ thông tin game (Tự điền các ô)</strong>
+                  <span class="field-hint">Hỗ trợ dán nguyên bảng gồm Tên game, Thời lượng, Phiên bản, Tác giả, Ngày cập nhật, Dung lượng, Thể loại / Tags, Tóm tắt cốt truyện...</span>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="toggleSmartFillBtn" aria-expanded="true">Thu gọn ▲</button>
+            </div>
+            <div class="smart-fill-panel" id="smartFillPanel">
+              <textarea
+                id="smartFillTextarea"
+                rows="5"
+                placeholder="Dán nguyên bảng thông tin vào đây (tự động điền ngay khi dán):&#10;o Tên game full: ...&#10;o Thời lượng chơi trung bình: ~3 - 6 giờ ...&#10;o Tên phiên bản: v1.11b ...&#10;o Tên tác giả / Developer: ...&#10;o Ngày cập nhật: 24/06/2026 ...&#10;o Dung lượng: ~1.03 - 1.34 GB ...&#10;o Thể loại / Tags: simulation, rpg, ...&#10;o Tóm tắt cốt truyện: ..."
+              ></textarea>
+              <div class="smart-fill-footer">
+                <span class="field-hint" id="smartFillStatusHint">Dán (Ctrl+V) vào ô trên để tự động tách và điền vào từng mục tương ứng.</span>
+                <div class="smart-fill-footer-btns">
+                  <button type="button" class="btn btn-secondary btn-sm" id="clearSmartFillBtn">Xóa ô dán</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="applySmartFillBtn">✓ Tự điền vào các ô</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid editor-form-grid">
+            <!-- Left Column: Info -->
+            <div class="form-col">
+              <div class="form-field">
+                <div class="field-header-row">
+                  <label for="gameTitleInput">Tên game <span class="required">*</span></label>
+                  <span class="field-hint">Phông chữ xem trước trực tiếp</span>
+                </div>
+                <input type="text" id="gameTitleInput" required placeholder="VD: Elden Ring, Hollow Knight, Stardew Valley..." maxlength="120" />
+                <div id="titleDuplicateNotice" class="title-duplicate-notice" hidden role="status" aria-live="polite"></div>
+                <div class="title-font-picker">
+                  <select id="gameTitleFontInput" aria-label="Chọn phông chữ tên game">
+                    <option value="default">Mặc định</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="gameUrlInput">Link trang / Link dự phòng (tùy chọn)</label>
+                <div class="url-image-row url-verify-row" style="margin-top: 0;">
+                  <div class="url-input-verify-wrap">
+                    <input type="url" id="gameUrlInput" placeholder="https://store.steampowered.com/app/... (có thể bỏ trống nếu đã nhập ở Các mục tải bên dưới)" />
+                    <span id="urlNameVerifyBadge" class="url-verify-badge" hidden aria-live="polite"></span>
+                  </div>
+                  <a id="testGameUrlBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" title="Mở thử link này và kiểm tra tên file">Thử link ↗</a>
+                </div>
+                <small class="field-hint" id="urlNameVerifyHint">Không bắt buộc. Khi dán link vào đây hoặc bấm <strong>Thử link ↗</strong>, web sẽ mở kiểm tra tên file để đối chiếu với Tên game và tự đưa sang mục <strong>Download Game Về Máy</strong>.</small>
+                <div class="agvn-password-field" id="agvnPasswordWrap" hidden>
+                  <div class="field-header-row">
+                    <label for="gameExtractPasswordInput">🔑 Mật khẩu giải nén (File đuôi AGVN / GVNVH18)</label>
+                    <span class="field-hint">Tự đồng bộ xuống mục Tải về máy &amp; Chi tiết</span>
+                  </div>
+                  <input type="text" id="gameExtractPasswordInput" placeholder="Nhập mật khẩu giải nén (VD: agvn, 123456...)" maxlength="80" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="gamePlatformInput">Nền tảng</label>
+                  <select id="gamePlatformInput">
+                    <option value="PC">PC</option>
+                    <option value="Android">Android</option>
+                    <option value="Web">Web Game</option>
+                    <option value="Steam">Steam</option>
+                    <option value="Epic">Epic Games</option>
+                    <option value="Mobile">Mobile</option>
+                    <option value="Console">Console / Switch</option>
+                    <option value="Khác">Khác</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label for="gameStatusInput">Trạng thái</label>
+                  <select id="gameStatusInput">
+                    <option value="wishlist">Muốn chơi</option>
+                    <option value="playing">Đang chơi</option>
+                    <option value="developing">Game đang phát triển</option>
+                    <option value="ended">Game đã End</option>
+                    <option value="completed">Đã hoàn thành</option>
+                    <option value="archived">Lưu trữ</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="gameLanguageInput">Ngôn ngữ / Phiên bản</label>
+                  <select id="gameLanguageInput">
+                    <option value="">Tự nhận diện / Khác</option>
+                    <option value="vi">Đã Việt Hóa (VH)</option>
+                    <option value="en">Tiếng Anh (EN)</option>
+                    <option value="both">Cả Việt Hóa &amp; Tiếng Anh</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label for="gamePlaytimeInput">Thời lượng chơi trung bình</label>
+                  <input type="text" id="gamePlaytimeInput" list="playtimeSuggestions" placeholder="VD: 2 - 5 giờ, 10+ giờ, Ngắn (< 1 giờ)..." maxlength="50" />
+                  <datalist id="playtimeSuggestions">
+                    <option value="Rất ngắn (< 1 giờ)"></option>
+                    <option value="Ngắn (1 - 2 giờ)"></option>
+                    <option value="Trung bình (2 - 5 giờ)"></option>
+                    <option value="Khá dài (5 - 10 giờ)"></option>
+                    <option value="Dài (10 - 20 giờ)"></option>
+                    <option value="Rất dài (20 - 50+ giờ)"></option>
+                    <option value="Cày cuốc / Vô tận"></option>
+                  </datalist>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="gameVersionInput">Tên phiên bản</label>
+                  <input type="text" id="gameVersionInput" placeholder="VD: v1.2.0, Final, Hoàn thành..." maxlength="60" />
+                </div>
+
+                <div class="form-field">
+                  <label for="gameAuthorInput">Tên tác giả / Developer</label>
+                  <input type="text" id="gameAuthorInput" placeholder="VD: dieselmine, Team Cherry..." maxlength="80" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <div class="field-header-row">
+                    <label for="gameUpdateDateInput">Ngày cập nhật</label>
+                    <button type="button" class="btn-link" id="fillTodayUpdateDateBtn">Hôm nay</button>
+                  </div>
+                  <input type="text" id="gameUpdateDateInput" placeholder="VD: 14/12/2026" maxlength="40" />
+                </div>
+
+                <div class="form-field">
+                  <label for="gameFileSizeInput">Dung lượng</label>
+                  <input type="text" id="gameFileSizeInput" placeholder="VD: 741 MB, 2.4 GB..." maxlength="40" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label>Đánh giá</label>
+                  <div class="star-rating-input" id="starRatingInput" role="radiogroup" aria-label="Đánh giá sao">
+                    <button type="button" data-star="1" title="1 sao">★</button>
+                    <button type="button" data-star="2" title="2 sao">★</button>
+                    <button type="button" data-star="3" title="3 sao">★</button>
+                    <button type="button" data-star="4" title="4 sao">★</button>
+                    <button type="button" data-star="5" title="5 sao">★</button>
+                    <span class="star-clear" id="clearRatingBtn" title="Bỏ đánh giá">✕</span>
+                  </div>
+                </div>
+
+                <div class="form-field">
+                  <label>Ưu tiên</label>
+                  <label class="checkbox-pill">
+                    <input type="checkbox" id="gameFavoriteInput" />
+                    <span>♥ Đánh dấu yêu thích</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <div class="field-header-row" style="flex-wrap: wrap;">
+                  <label for="gameTagsInput">Thể loại / Tags (<span id="selectedTagCount">0</span> đã chọn)</label>
+                  <div class="gallery-add-btns">
+                    <button type="button" class="btn-link" id="toggleBatchTagBtn">📋 Dán &amp; lọc hàng loạt</button>
+                    <button type="button" class="btn-link danger-link" id="clearAllTagsBtn" hidden>Xóa hết tags</button>
+                  </div>
+                </div>
+                <div class="tag-input-wrap">
+                  <div class="tag-editor-shell" id="tagEditorShell">
+                    <input
+                      type="text"
+                      id="gameTagsInput"
+                      class="tag-inline-input"
+                      autocomplete="off"
+                      placeholder="Gõ tên tag hoặc dán 1 loạt tag (tự động lọc tag có sẵn trong web)..."
+                    />
+                  </div>
+                  <div class="tag-autocomplete-dropdown" id="tagAutocompleteDropdown" role="listbox" hidden></div>
+                </div>
+                <div class="batch-tag-panel" id="batchTagPanel" hidden>
+                  <div class="field-header-row">
+                    <label for="batchTagTextarea">Dán 1 loạt thể loại (cách nhau dấu phẩy, xuống dòng, ; hoặc |)</label>
+                    <button type="button" class="btn-link" id="closeBatchTagBtn">Đóng</button>
+                  </div>
+                  <textarea
+                    id="batchTagTextarea"
+                    rows="3"
+                    placeholder="VD: 3DCG, Visual Novel, Dating Sim, Big Tits, Romance, tag-la-khong-co, Ren'Py, Windows..."
+                  ></textarea>
+                  <div class="batch-tag-preview" id="batchTagPreview" hidden>
+                    <div class="batch-preview-group" id="batchMatchedWrap" hidden>
+                      <span class="batch-preview-label matched">✓ Tag có sẵn trong web (<span id="batchMatchedCount">0</span>):</span>
+                      <div class="quick-tag-chips" id="batchMatchedList"></div>
+                    </div>
+                    <div class="batch-preview-group" id="batchSkippedWrap" hidden>
+                      <span class="batch-preview-label skipped">✕ Không có trong bộ tag của web (<span id="batchSkippedCount">0</span>):</span>
+                      <div class="quick-tag-chips" id="batchSkippedList"></div>
+                    </div>
+                  </div>
+                  <div class="batch-tag-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="clearBatchTagBtn">Xóa ô dán</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="applyBatchTagsBtn" disabled>✓ Thêm 0 tag khớp</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="gameNotesInput">Tóm tắt cốt truyện</label>
+                <textarea id="gameNotesInput" rows="4" placeholder="Nhập tóm tắt cốt truyện, bối cảnh hoặc nội dung chính của game..."></textarea>
+              </div>
+
+              <div class="form-field">
+                <div class="field-header-row" style="flex-wrap: wrap;">
+                  <label>Các mục tải game (Download Về Máy)</label>
+                  <div class="gallery-add-btns">
+                    <button type="button" class="btn btn-secondary btn-sm" id="addDlGroupViBtn">+ Bản Việt Hóa</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="addDlGroupEnBtn">+ Bản English</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="addDlGroupJpBtn">+ Bản JP</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="addDlGroupPlayingBtn">+ Link game đang chơi</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="addDlGroupEndedBtn">+ Link game đã end</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="toggleBatchDlBtn" title="Dán nhanh cả đoạn danh sách link tải">📋 Dán nhanh link</button>
+                  </div>
+                </div>
+                <div class="batch-tag-panel" id="batchDlPanel" hidden>
+                  <div class="field-header-row">
+                    <label for="batchDlTextarea">Dán danh sách link tải (VD: Link Gofile: ..., Link Pixeldrain: ..., Link GG Drive: ..., Link Terabox: ...)</label>
+                    <button type="button" class="btn-link" id="closeBatchDlBtn">Đóng</button>
+                  </div>
+                  <textarea
+                    id="batchDlTextarea"
+                    rows="5"
+                    placeholder="Link game + việt hóa (tải về chơi luôn):&#10;Link Gofile: https://gofile.io/d/...&#10;Link Pixeldrain: https://pixeldrain.com/u/...&#10;Link GG Drive: https://drive.google.com/...&#10;Link Terabox: https://1024terabox.com/s/..."
+                  ></textarea>
+                  <div class="batch-tag-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="clearBatchDlBtn">Xóa ô dán</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="applyBatchDlBtn">✓ Thêm các link vừa dán</button>
+                  </div>
+                </div>
+                <div id="downloadGroupsList" class="form-dl-groups">
+                  <div class="videos-empty-hint" id="formDownloadGroupsEmpty">Chưa thêm mục tải nào. Bấm chọn loại tải ở trên hoặc bấm <strong>📋 Dán nhanh link</strong>; chỉ hiển thị khung Download Game Về Máy khi có link được thêm vào.</div>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <div class="field-header-row">
+                  <label>Link phụ (Wiki, Mod, Việt hóa, Trailer...)</label>
+                  <button type="button" class="btn btn-secondary btn-sm" id="addExtraLinkBtn">+ Thêm link</button>
+                </div>
+                <div id="extraLinksList" class="extra-links-list"></div>
+              </div>
+            </div>
+
+            <!-- Right Column: Cover & Gallery Images -->
+            <div class="form-col">
+              <div class="form-field">
+                <div class="field-header-row">
+                  <label>Ảnh / Video bìa đại diện</label>
+                  <span class="field-hint">Kéo trực tiếp trên bìa để chỉnh vị trí hoặc bấm Cắt / Chỉnh</span>
+                </div>
+                <div class="cover-dropzone" id="coverDropzone" tabindex="0">
+                  <img id="coverPreviewImg" class="cover-preview-img" alt="Xem trước ảnh bìa" draggable="false" hidden />
+                  <video id="coverPreviewVideo" class="cover-preview-img" autoplay muted loop playsinline hidden></video>
+                  <span class="cover-drag-hint" id="coverDragHint" hidden>✋ Kéo trên bìa để dịch chuyển</span>
+                  <div class="dropzone-placeholder" id="coverPlaceholder">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                      <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                      <polyline points="21 15 16 10 5 21"></polyline>
+                    </svg>
+                    <p><strong>Kéo &amp; thả ảnh hoặc video bìa</strong> (từ máy hoặc web khác), bấm chọn file hoặc <strong>Ctrl+V</strong></p>
+                    <span>Hỗ trợ JPG, PNG, WebP, GIF động, MP4, WebM, MOV</span>
+                  </div>
+                  <div class="cover-actions-overlay" id="coverOverlayActions" hidden>
+                    <button type="button" class="btn btn-primary btn-sm" id="editCoverBtn">✂ Cắt / Chỉnh bìa</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="changeCoverBtn">Đổi bìa</button>
+                    <button type="button" class="btn btn-danger btn-sm" id="removeCoverBtn">Xóa bìa</button>
+                  </div>
+                </div>
+                <input type="file" id="coverFileInput" accept="image/*,.gif,video/mp4,video/webm,video/ogg,video/quicktime,video/x-m4v,.mp4,.webm,.ogg,.mov,.m4v" hidden />
+
+                <div class="url-image-row">
+                  <input type="url" id="coverUrlInput" placeholder="Hoặc dán URL ảnh / video trực tiếp (.mp4, .webm...)" />
+                  <button type="button" class="btn btn-secondary" id="applyCoverUrlBtn">Áp dụng</button>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <div class="field-header-row" style="flex-wrap: wrap;">
+                  <label>Ảnh đi kèm / Screenshots (<span id="galleryCountLabel">0</span>)</label>
+                  <div class="gallery-add-btns">
+                    <button type="button" class="btn btn-secondary btn-sm" id="addGalleryUrlBtn">🔗 Từ URL</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="addGalleryFilesBtn">+ Tải nhiều ảnh</button>
+                    <button type="button" class="btn btn-danger btn-sm" id="clearFormGalleryBtn" hidden>Xóa hết</button>
+                  </div>
+                </div>
+                <input type="file" id="galleryFilesInput" accept="image/*" multiple hidden />
+                <div class="gallery-url-popover" id="galleryUrlRow" hidden>
+                  <input type="url" id="galleryUrlInput" placeholder="Dán link ảnh screenshot..." />
+                  <button type="button" class="btn btn-secondary btn-sm" id="confirmGalleryUrlBtn">Thêm</button>
+                </div>
+                <div class="form-gallery-grid" id="formGalleryGrid">
+                  <div class="gallery-empty-hint" id="formGalleryEmpty">Kéo &amp; thả nhiều ảnh từ máy hoặc web khác vào đây, bấm <strong>+ Tải nhiều ảnh</strong> hoặc nhấn <strong>Ctrl+V</strong> để thêm ảnh đi kèm.</div>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <div class="field-header-row" style="flex-wrap: wrap;">
+                  <label>Video Gameplay (<span id="videoCountLabel">0</span>)</label>
+                  <div class="gallery-add-btns">
+                    <button type="button" class="btn btn-secondary btn-sm" id="addGameplayVideoFileBtn">+ Tải video từ máy</button>
+                  </div>
+                </div>
+                <input type="file" id="gameplayVideoFileInput" accept="video/mp4,video/webm,video/ogg,video/*" multiple hidden />
+                <div class="url-image-row" style="margin-top: 0;">
+                  <input type="url" id="gameplayVideoUrlInput" placeholder="Dán link YouTube, Vimeo hoặc file .mp4 / .webm..." />
+                  <button type="button" class="btn btn-secondary btn-sm" id="addGameplayVideoUrlBtn">+ Thêm video</button>
+                </div>
+                <div class="form-videos-list" id="formVideosList">
+                  <div class="videos-empty-hint" id="formVideosEmpty">Chưa có video gameplay nào (tùy chọn). Hỗ trợ YouTube, Vimeo, link MP4/WebM hoặc tải video từ máy.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-field editor-bottom-exe-field">
+            <label for="gameExePathInput">Đường dẫn file .exe trên máy (nếu đã cài đặt)</label>
+            <div class="url-image-row" style="margin-top: 0;">
+              <input type="text" id="gameExePathInput" placeholder="VD: D:\Games\Hollow Knight\hollow_knight.exe" />
+              <button type="button" class="btn btn-secondary btn-sm" id="pickGameExeBtn">📁 Chọn file .exe</button>
+            </div>
+            <small class="field-hint">Khi có đường dẫn file .exe, nút ngoài thẻ game tự đổi thành <strong>▶ Chơi Game</strong> để khởi động trực tiếp.</small>
+          </div>
+        </div>
+
+        <div class="modal-footer modal-footer-sticky">
+          <div class="modal-footer-left">
+            <button type="button" class="btn btn-danger" id="deleteFromModalBtn" hidden>🗑 Xóa game</button>
+            <span class="autosave-status" id="autoSaveStatus" aria-live="polite"></span>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" id="cancelGameModalBtn">Đóng</button>
+            <button type="submit" class="btn btn-primary btn-lg" id="saveGameBtn">Lưu &amp; Đóng</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Game Detail Modal -->
+  <div class="modal-backdrop" id="detailModalBackdrop" hidden>
+    <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <div class="detail-hero" id="detailHero">
+        <img id="detailHeroImg" alt="" />
+        <video id="detailHeroVideo" autoplay muted loop playsinline hidden></video>
+        <div class="detail-hero-gradient"></div>
+        <button type="button" class="btn btn-ghost btn-icon detail-close-btn" id="closeDetailModalBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+        <div class="detail-hero-content">
+          <div class="detail-badges" id="detailBadges"></div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+        </div>
+      </div>
+
+      <div class="detail-body">
+        <div class="detail-primary-actions">
+          <button type="button" class="btn btn-primary" id="detailPlayExeBtn" hidden>▶ Chơi Game</button>
+          <button type="button" class="btn btn-secondary" id="detailFavBtn">♥ Yêu thích</button>
+          <button type="button" class="btn btn-secondary" id="detailEditBtn">Chỉnh sửa</button>
+          <button type="button" class="btn btn-danger" id="detailDeleteBtn">Xóa</button>
+        </div>
+
+        <div id="detailInfoGridSection" class="detail-section" hidden>
+          <div id="detailInfoGrid" class="detail-info-grid"></div>
+        </div>
+
+        <div id="detailDownloadSection" class="detail-section" hidden>
+          <h3>⬇ Download Game Về Máy</h3>
+          <div id="detailDownloadGroups" class="detail-download-groups"></div>
+        </div>
+
+        <div id="detailExtraLinksSection" class="detail-section" hidden>
+          <h3>Link phụ liên quan</h3>
+          <div id="detailExtraLinksList" class="detail-extra-links"></div>
+        </div>
+
+        <div id="detailNotesSection" class="detail-section" hidden>
+          <h3>Tóm tắt cốt truyện</h3>
+          <p id="detailNotesText" class="detail-notes"></p>
+        </div>
+
+        <div id="detailGallerySection" class="detail-section" hidden>
+          <div class="field-header-row" style="margin-bottom: 10px;">
+            <h3 style="margin: 0;">Hình ảnh đi kèm (<span id="detailGalleryCount">0</span>)</h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="detailViewAllImagesBtn">☷ Xem tất cả (1 lượt)</button>
+          </div>
+          <div id="detailGalleryGrid" class="detail-gallery-grid"></div>
+        </div>
+
+        <div id="detailVideosSection" class="detail-section" hidden>
+          <h3>Video Gameplay (<span id="detailVideoCount">0</span>)</h3>
+          <div id="detailVideosGrid" class="detail-videos-grid"></div>
+        </div>
+
+        <div id="detailTagsSection" class="detail-section" hidden>
+          <h3>Thể loại / Tags</h3>
+          <div id="detailTagsList" class="card-tags"></div>
+        </div>
+
+        <div class="detail-meta-footer" id="detailMetaFooter"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Photo Modal -->
+  <div class="modal-backdrop" id="photoModalBackdrop" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="photoModalTitle">
+      <div class="modal-header">
+        <h2 id="photoModalTitle">Thêm ảnh vào thư viện</h2>
+        <button type="button" class="btn btn-ghost btn-icon" id="closePhotoModalBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <form id="photoForm" class="modal-body">
+        <input type="hidden" id="photoIdInput" />
+        <div class="form-col">
+          <div class="form-field">
+            <label>Xem trước ảnh</label>
+            <div class="photo-modal-preview" id="photoModalPreviewWrap">
+              <img id="photoModalPreviewImg" alt="Xem trước ảnh" hidden />
+              <div class="dropzone-placeholder" id="photoModalPlaceholder">
+                <p>Kéo thả ảnh từ web khác/máy tính vào đây, dán URL bên dưới hoặc chọn ảnh</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-field" id="photoUrlFieldWrap">
+            <label for="photoUrlInput">URL hình ảnh <span class="required">*</span></label>
+            <div class="url-image-row">
+              <input type="url" id="photoUrlInput" placeholder="https://..." />
+              <button type="button" class="btn btn-secondary btn-sm" id="photoPickFileBtn">Chọn file</button>
+              <input type="file" id="photoSingleFileInput" accept="image/*" hidden />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="photoTitleInput">Tiêu đề / Chú thích</label>
+            <input type="text" id="photoTitleInput" placeholder="VD: Boss cuối Elden Ring, Wallpaper 4K..." maxlength="140" />
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="photoGameSelect">Gắn với Game (tùy chọn)</label>
+              <select id="photoGameSelect">
+                <option value="">— Ảnh độc lập —</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="photoTagsInput">Tags ảnh</label>
+              <input type="text" id="photoTagsInput" placeholder="Wallpaper, Screenshot, Fanart..." />
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="photoFavoriteInput" />
+            <span>Đánh dấu ảnh yêu thích ♥</span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="cancelPhotoModalBtn">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="savePhotoBtn">Lưu ảnh</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Cover Image Editor & Cropper Modal -->
+  <div class="modal-backdrop" id="coverEditorModalBackdrop" hidden>
+    <div class="modal modal-lg cover-editor-modal" role="dialog" aria-modal="true" aria-labelledby="coverEditorModalTitle">
+      <div class="modal-header">
+        <h2 id="coverEditorModalTitle">✂ Chỉnh sửa &amp; Cắt ảnh bìa</h2>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeCoverEditorBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body cover-editor-body">
+        <div class="cover-editor-tabs" role="tablist">
+          <button type="button" class="cover-editor-tab active" data-cover-tab="pan" role="tab" aria-selected="true">
+            ✋ Kéo vị trí &amp; Thu phóng
+          </button>
+          <button type="button" class="cover-editor-tab" data-cover-tab="crop" role="tab" aria-selected="false">
+            ✂ Cắt khung ảnh &amp; Xoay
+          </button>
+        </div>
+
+        <!-- Mode 1: Pan & Zoom (works on all images including URLs) -->
+        <div id="coverPanPanel" class="cover-editor-panel">
+          <div class="cover-editor-toolbar">
+            <div class="cover-ratio-group">
+              <span>Khung xem:</span>
+              <button type="button" class="btn btn-secondary btn-sm active" data-pan-ratio="16/9">16:9 Ngang</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-pan-ratio="3/4">3:4 Dọc</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-pan-ratio="1/1">1:1 Vuông</button>
+            </div>
+            <div class="cover-align-presets">
+              <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="top">Canh trên</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="center">Giữa</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-pan-preset="bottom">Canh dưới</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetPanBtn">↺ Đặt lại</button>
+            </div>
+          </div>
+
+          <div class="cover-pan-stage-wrap">
+            <div class="cover-pan-stage" id="coverPanStage" style="aspect-ratio: 16 / 9;">
+              <img id="coverPanImg" alt="Kéo để chỉnh vị trí ảnh bìa" draggable="false" />
+              <video id="coverPanVideo" autoplay muted loop playsinline hidden></video>
+              <div class="cover-pan-grid-overlay" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="cover-sliders-grid">
+            <label class="cover-slider-field">
+              <span>Kéo trái / phải: <strong id="coverPanXVal">50%</strong></span>
+              <input type="range" id="coverPanXSlider" min="0" max="100" step="1" value="50" />
+            </label>
+            <label class="cover-slider-field">
+              <span>Kéo lên / xuống: <strong id="coverPanYVal">50%</strong></span>
+              <input type="range" id="coverPanYSlider" min="0" max="100" step="1" value="50" />
+            </label>
+            <label class="cover-slider-field">
+              <span>Phóng to (Zoom): <strong id="coverZoomVal">100%</strong></span>
+              <input type="range" id="coverZoomSlider" min="100" max="250" step="5" value="100" />
+            </label>
+          </div>
+          <p class="field-hint">Mẹo: Kéo trực tiếp trên khung ảnh ở trên hoặc chỉnh thanh trượt. Cách này giữ nguyên nét gốc và dùng được cho cả ảnh dán từ link URL ngoài.</p>
+        </div>
+
+        <!-- Mode 2: Free/Ratio Rectangular Crop -->
+        <div id="coverCropPanel" class="cover-editor-panel" hidden>
+          <div class="cover-editor-toolbar">
+            <div class="cover-ratio-group" id="cropRatioGroup">
+              <span>Tỉ lệ cắt:</span>
+              <button type="button" class="btn btn-secondary btn-sm active" data-crop-ratio="free">Tự do</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-crop-ratio="16/9">16:9</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-crop-ratio="16/10">16:10</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-crop-ratio="3/4">3:4</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-crop-ratio="1/1">1:1</button>
+            </div>
+            <div class="cover-align-presets">
+              <button type="button" class="btn btn-secondary btn-sm" id="cropRotateLeftBtn" title="Xoay trái 90°">↺ -90°</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cropRotateRightBtn" title="Xoay phải 90°">↻ +90°</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cropFlipXBtn" title="Lật ngang">⇄ Lật</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="cropResetBtn">Đặt lại</button>
+            </div>
+          </div>
+
+          <div class="cover-crop-stage-wrap">
+            <div class="cover-crop-stage" id="coverCropStage">
+              <canvas id="coverCropCanvas"></canvas>
+              <div class="cover-crop-box" id="coverCropBox" hidden>
+                <span class="crop-handle nw" data-handle="nw"></span>
+                <span class="crop-handle n" data-handle="n"></span>
+                <span class="crop-handle ne" data-handle="ne"></span>
+                <span class="crop-handle e" data-handle="e"></span>
+                <span class="crop-handle se" data-handle="se"></span>
+                <span class="crop-handle s" data-handle="s"></span>
+                <span class="crop-handle sw" data-handle="sw"></span>
+                <span class="crop-handle w" data-handle="w"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="cover-crop-footer-info">
+            <span class="badge" id="cropDimBadge">0 × 0 px</span>
+            <span class="field-hint" id="cropCorsHint">Kéo bên trong khung để di chuyển vùng cắt hoặc kéo 8 chấm góc/cạnh để thay đổi kích thước.</span>
+          </div>
+        </div>
+
+        <div class="modal-footer" style="margin-top: 10px;">
+          <button type="button" class="btn btn-ghost" id="cancelCoverEditorBtn">Hủy</button>
+          <button type="button" class="btn btn-primary" id="applyCoverEditorBtn">✓ Lưu &amp; Áp dụng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Background & Sakura Effects Settings Modal -->
+  <div class="modal-backdrop" id="bgSettingsModalBackdrop" hidden>
+    <div class="modal modal-md bg-settings-modal" role="dialog" aria-modal="true" aria-labelledby="bgSettingsModalTitle">
+      <div class="modal-header">
+        <h2 id="bgSettingsModalTitle">🖼 Hình nền &amp; Hiệu ứng Hoa Anh Đào</h2>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeBgSettingsBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body bg-settings-body">
+        <div class="form-field">
+          <label>Ảnh nền phía sau các thư mục &amp; kho game</label>
+          <div class="bg-dropzone" id="bgDropzone" tabindex="0">
+            <img id="bgPreviewImg" class="bg-preview-img" alt="Xem trước hình nền" hidden />
+            <div class="dropzone-placeholder" id="bgDropzonePlaceholder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+              <p><strong>Kéo &amp; thả ảnh nền</strong> (từ máy hoặc web khác), bấm chọn file hoặc <strong>Ctrl+V</strong></p>
+              <span>Hỗ trợ JPG, PNG, WebP, GIF động hiển thị xuyên suốt phía sau</span>
+            </div>
+            <div class="cover-actions-overlay" id="bgOverlayActions" hidden>
+              <button type="button" class="btn btn-secondary btn-sm" id="changeBgBtn">Đổi hình nền</button>
+              <button type="button" class="btn btn-danger btn-sm" id="clearBgImageBtn">Xóa hình nền</button>
+            </div>
+          </div>
+          <input type="file" id="bgFileInput" accept="image/*,.gif" hidden />
+          <div class="url-image-row">
+            <input type="url" id="bgUrlInput" placeholder="Hoặc dán URL hình nền (https://...)" />
+            <button type="button" class="btn btn-secondary" id="applyBgUrlBtn">Áp dụng</button>
+          </div>
+        </div>
+
+        <div class="cover-sliders-grid">
+          <label class="cover-slider-field">
+            <span>Độ rõ hình nền: <strong id="bgOpacityVal">55%</strong></span>
+            <input type="range" id="bgOpacitySlider" min="15" max="100" step="5" value="55" />
+          </label>
+          <label class="cover-slider-field">
+            <span>Làm mờ nền: <strong id="bgBlurVal">2px</strong></span>
+            <input type="range" id="bgBlurSlider" min="0" max="18" step="1" value="2" />
+          </label>
+          <label class="cover-slider-field">
+            <span>Vị trí lên/xuống: <strong id="bgPosYVal">50%</strong></span>
+            <input type="range" id="bgPosYSlider" min="0" max="100" step="2" value="50" />
+          </label>
+        </div>
+
+        <div class="bg-toggles-stack">
+          <label class="checkbox-pill">
+            <input type="checkbox" id="bgGlassToggle" checked />
+            <span>✨ Làm mờ kính nhẹ (Glass) cho thẻ &amp; thư mục để lộ hình nền phía sau</span>
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="sakuraFxToggle" checked />
+            <span>🌸❄ Hoa anh đào (nửa trên) &amp; Tuyết / Bông tuyết (nửa dưới) khi chạm</span>
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="ayakaCursorToggle" checked />
+            <span>🪭 Con trỏ quạt Kamisato Ayaka kèm hiệu ứng tuyết bay phía sau</span>
+          </label>
+        </div>
+
+        <div class="modal-footer" style="margin-top: 6px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="testSakuraBurstBtn">🌸❄ Thử hiệu ứng Hoa &amp; Tuyết</button>
+          <button type="button" class="btn btn-primary" id="closeBgSettingsFooterBtn">✓ Xong</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox -->
+  <div class="lightbox-backdrop" id="lightboxBackdrop" hidden>
+    <button type="button" class="lightbox-close" id="lightboxCloseBtn" aria-label="Đóng xem ảnh">✕</button>
+    <button type="button" class="lightbox-nav prev" id="lightboxPrevBtn" aria-label="Ảnh trước">‹</button>
+    <div class="lightbox-content">
+      <img id="lightboxImg" alt="Ảnh phóng to" />
+      <video id="lightboxVideo" controls autoplay loop playsinline hidden></video>
+      <div id="lightboxAllGrid" class="lightbox-all-grid" hidden></div>
+      <div class="lightbox-meta-bar">
+        <div class="lightbox-caption-wrap">
+          <strong id="lightboxCaption"></strong>
+          <span id="lightboxSubCaption"></span>
+        </div>
+        <div class="lightbox-actions-wrap">
+          <span class="lightbox-counter" id="lightboxCounter"></span>
+          <button type="button" class="btn btn-secondary btn-sm" id="lightboxModeToggleBtn">☷ Xem tất cả (1 lượt)</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="lightboxOpenGameBtn" hidden>🎮 Xem Game</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="lightboxDownloadBtn">⬇ Tải ảnh</button>
+        </div>
+      </div>
+    </div>
+    <button type="button" class="lightbox-nav next" id="lightboxNextBtn" aria-label="Ảnh tiếp theo">›</button>
+  </div>
+
+  <!-- Bulk Link & Name Audit Modal -->
+  <div class="modal-backdrop" id="linkAuditModalBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="linkAuditModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="linkAuditModalTitle">Kiểm tra tổng thể Link Google Drive</h2>
+          <p class="modal-subtitle">Tự động mở thử toàn bộ link Google Drive của các game, đối chiếu tên file (khớp tầm 30%–50%) và tách riêng mục link sai để chỉnh nhanh.</p>
+        </div>
+        <div class="audit-header-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="startAuditBtn">↻ Quét lại tất cả</button>
+          <button type="button" class="btn btn-danger btn-sm" id="stopAuditBtn" hidden>⏹ Dừng</button>
+          <button type="button" class="btn btn-ghost btn-icon" id="closeAuditModalBtn" aria-label="Đóng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-body audit-modal-body">
+        <div class="audit-progress-card" id="auditProgressWrap" hidden>
+          <div class="audit-progress-head">
+            <span id="auditProgressText">Đang chuẩn bị...</span>
+            <strong id="auditProgressPercent">0%</strong>
+          </div>
+          <div class="audit-progress-track">
+            <div class="audit-progress-fill" id="auditProgressFill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <div class="audit-filter-tabs" id="auditFilterTabs" role="tablist">
+          <button type="button" class="pill-tab active" data-audit-tab="issues">
+            ⚠ Link sai / Khác tên <span class="nav-count" id="auditIssuesCount">0</span>
+          </button>
+          <button type="button" class="pill-tab" data-audit-tab="unreadable">
+            ? Không đọc được tên <span class="nav-count" id="auditUnreadableCount">0</span>
+          </button>
+          <button type="button" class="pill-tab" data-audit-tab="matched">
+            ✓ Đạt chuẩn <span class="nav-count" id="auditMatchedCount">0</span>
+          </button>
+          <button type="button" class="pill-tab" data-audit-tab="all">
+            Tất cả <span class="nav-count" id="auditAllCount">0</span>
+          </button>
+        </div>
+
+        <div class="audit-results-list" id="auditResultsList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Titles Summary Modal -->
+  <div class="modal-backdrop" id="titleListModalBackdrop" hidden>
+    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="titleListModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="titleListModalTitle">Tổng hợp Tên tất cả Game (<span id="titleListTotalCount">0</span>)</h2>
+          <p class="modal-subtitle">Xem nhanh, sao chép hoặc tải xuống danh sách tên tất cả game trong kho.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" id="closeTitleListModalBtn" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body title-list-modal-body">
+        <div class="title-list-options">
+          <label class="checkbox-row">
+            <input type="checkbox" id="titleListNumberedChk" checked />
+            <span>Đánh số thứ tự (1, 2, 3...)</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="titleListSortAzChk" />
+            <span>Sắp xếp A → Z</span>
+          </label>
+        </div>
+        <textarea id="titleListTextarea" class="title-list-textarea" rows="14" readonly placeholder="Kho hiện đang chưa có game nào..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <div class="modal-footer-right" style="margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" id="downloadTitleListBtn">⬇ Tải file .txt</button>
+          <button type="button" class="btn btn-primary" id="copyTitleListBtn">📋 Sao chép tất cả</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Hover Preview Popover (opened via Right-Click -> Xem ảnh) -->
+  <aside class="game-hover-popover" id="gameHoverPopover" role="dialog" aria-label="Xem ảnh đi kèm" hidden>
+    <div class="hover-popover-images-section">
+      <div class="hover-popover-images-head">
+        <span>Hình ảnh đi kèm</span>
+        <div class="hover-popover-head-right">
+          <strong id="hoverPopoverImagesCount">0</strong>
+          <button type="button" class="hover-popover-close" id="closeHoverPopoverBtn" aria-label="Đóng" title="Đóng">✕</button>
+        </div>
+      </div>
+      <div class="hover-popover-images-grid" id="hoverPopoverImagesGrid"></div>
+    </div>
+
+    <div class="hover-popover-header">
+      <div class="hover-popover-badges" id="hoverPopoverBadges"></div>
+      <h3 class="hover-popover-title" id="hoverPopoverTitle"></h3>
+    </div>
+
+    <div class="hover-popover-body">
+      <p class="hover-popover-notes" id="hoverPopoverNotes"></p>
+      <div class="card-tags hover-popover-tags" id="hoverPopoverTags"></div>
+    </div>
+
+    <div class="hover-popover-footer">
+      <button type="button" id="hoverPopoverViewAllBtn" class="btn btn-primary btn-sm">☷ Xem tất cả (1 lượt)</button>
+      <button type="button" id="hoverPopoverDetailBtn" class="btn btn-secondary btn-sm">Xem chi tiết</button>
+    </div>
+  </aside>
+
+  <!-- Game Card Right-Click Context Menu -->
+  <div class="context-menu" id="gameContextMenu" role="menu" hidden>
+    <button type="button" class="context-menu-item primary" data-ctx-action="view-images">🖼 Xem ảnh</button>
+    <button type="button" class="context-menu-item" data-ctx-action="view-all">☷ Xem tất cả (1 lượt)</button>
+    <button type="button" class="context-menu-item" data-ctx-action="watch-video" id="ctxWatchVideoBtn" hidden>🎬 Xem Video Gameplay</button>
+    <div class="dropdown-divider"></div>
+    <button type="button" class="context-menu-item" data-ctx-action="detail">📄 Xem chi tiết</button>
+    <button type="button" class="context-menu-item" data-ctx-action="edit">✎ Chỉnh sửa</button>
+    <button type="button" class="context-menu-item" data-ctx-action="fav" id="ctxFavBtn">♥ Yêu thích</button>
+  </div>
+
+  <!-- Tag Meaning Floating Tooltip -->
+  <div class="tag-meaning-tooltip" id="tagMeaningTooltip" role="tooltip" hidden>
+    <strong id="tagTooltipEn"></strong>
+    <span id="tagTooltipVi"></span>
+    <em id="tagTooltipCat"></em>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="app.js?v=20261224d" defer></script>
+</body>
+</html>
