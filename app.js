@@ -3310,22 +3310,52 @@
     return Math.min(100, Math.round(bestRatio * 100));
   }
 
+  const TITLE_DUP_BOILERPLATE_RE = /^(?:18\+?|18\+(?:en|vh|jp|cn|kr|vi)|nsfw|adult|r18\+?|vh|en|eng|jp|cn|kr|vi|vietsub|viet\s*hoa|việt\s*hóa|english|japanese|chinese|korean|raw|mtl|pc|windows|win|mac|macos|linux|android|apk|ios|web|full|final|complete|completed|demo|beta|alpha|uncensored|censored|decensored|mod|cheat|se|ren3d|erovns|agvn|gvnvh18|gin17(?:\+1)?|ntrman|v\d+(?:[.\-_]\d+)*[a-z]?|ch\.?\s*\d+(?:[.\-_]\d+)*|up\.?\s*\d+(?:[.\-_]\d+)*|ep\.?\s*\d+(?:[.\-_]\d+)*(?:-\d+)?|\d{2}[\/\-]\d{2}(?:[\/\-]\d{2,4})?)$/i;
+
+  function isTitleBoilerplateChunk(text) {
+    const clean = String(text || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return true;
+    const words = clean.split(/[\s/|,&_.\-]+/).filter(Boolean);
+    return words.length > 0 && words.every((w) => TITLE_DUP_BOILERPLATE_RE.test(w));
+  }
+
+  function stripDuplicateTitleBoilerplate(titleStr) {
+    let s = String(titleStr || '').trim();
+    if (!s) return '';
+    // Remove bracketed metadata tags anywhere if the whole bracket is boilerplate, e.g. [18+ EN], [18+ VH], (APK), (MOD), [v1.0]
+    s = s.replace(/[\[\(【]\s*([^\]\)】]{1,40})\s*[\]\)】]/g, (full, inner) =>
+      isTitleBoilerplateChunk(inner) ? ' ' : full
+    );
+    // Also ignore an incomplete trailing/leading opening bracket while user is still typing "[18+ EN"
+    s = s.replace(/^\s*[\[\(【]\s*([^\]\)】]{1,25})$/, (full, inner) =>
+      isTitleBoilerplateChunk(inner) ? '' : full
+    );
+    s = s.replace(/^\s*(?:18\+?|r18|nsfw)\s*(?:[-–—:|\/]\s*)?(?:en|vh|jp|cn|kr|việt\s*hóa|viet\s*hoa)?\b[\s\-–—:|]*/i, (full) =>
+      isTitleBoilerplateChunk(full.replace(/[\-–—:|]+/g, ' ')) ? '' : full
+    );
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
   function extractTitleSegmentsForDup(titleStr) {
-    const raw = String(titleStr || '').trim();
+    const raw = stripDuplicateTitleBoilerplate(titleStr);
     if (!raw) return [];
     const parts = raw
       .split(/[-–—:|()\[\]\/]+/)
       .map((s) => s.trim())
-      .filter((s) => cleanSearchTokensText(s).replace(/\s+/g, '').length >= 4);
+      .filter((s) => !isTitleBoilerplateChunk(s) && cleanSearchTokensText(s).replace(/\s+/g, '').length >= 4);
     return parts.length > 1 ? parts : [];
   }
 
   function computeDuplicateTitlePercent(rawInputTitle, rawExistingTitle) {
-    let best = scoreSingleTitlePair(rawInputTitle, rawExistingTitle);
+    const qBase = stripDuplicateTitleBoilerplate(rawInputTitle);
+    const tBase = stripDuplicateTitleBoilerplate(rawExistingTitle);
+    if (!qBase || !tBase) return 0;
+
+    let best = scoreSingleTitlePair(qBase, tBase);
     if (best >= 95) return best;
 
-    const qSegments = [rawInputTitle, ...extractTitleSegmentsForDup(rawInputTitle)];
-    const tSegments = [rawExistingTitle, ...extractTitleSegmentsForDup(rawExistingTitle)];
+    const qSegments = [qBase, ...extractTitleSegmentsForDup(qBase)];
+    const tSegments = [tBase, ...extractTitleSegmentsForDup(tBase)];
     if (qSegments.length > 1 || tSegments.length > 1) {
       for (const qs of qSegments) {
         for (const ts of tSegments) {
@@ -3349,7 +3379,8 @@
     const rawTitle = String(
       options && typeof options.overrideTitle === 'string' ? options.overrideTitle : titleInput.value
     ).trim();
-    const searchCtx = rawTitle.length >= 2 ? prepareSearchQueryContext(rawTitle) : null;
+    const coreInputTitle = stripDuplicateTitleBoilerplate(rawTitle);
+    const searchCtx = coreInputTitle.length >= 2 ? prepareSearchQueryContext(coreInputTitle) : null;
     if (!searchCtx || (!searchCtx.qRaw && searchCtx.qCompact.length < 2) || state.games.length === 0) {
       box.hidden = true;
       box.classList.remove('is-exact');
@@ -3363,10 +3394,12 @@
     for (let i = 0; i < state.games.length; i++) {
       const g = state.games[i];
       if (!g || g.id === currentId) continue;
-      const dupPct = rawTitle.length >= 3 ? computeDuplicateTitlePercent(rawTitle, g.title) : 0;
-      const extTitlePct = Math.round(computeTitleMatchScore(g.title, searchCtx) * 100);
+      const coreExistingTitle = stripDuplicateTitleBoilerplate(g.title);
+      if (!coreExistingTitle) continue;
+      const dupPct = coreInputTitle.length >= 3 ? computeDuplicateTitlePercent(coreInputTitle, coreExistingTitle) : 0;
+      const extTitlePct = Math.round(computeTitleMatchScore(coreExistingTitle, searchCtx) * 100);
       const titlePct = Math.max(dupPct, extTitlePct);
-      const extFullScore = computeGameSearchScore(g, searchCtx);
+      const extFullScore = computeGameSearchScore({ ...g, title: coreExistingTitle }, searchCtx);
       if (titlePct >= 45 || extFullScore > 0) {
         const matchedByTitle = titlePct >= 45;
         const pct = matchedByTitle ? titlePct : Math.max(30, Math.round(extFullScore * 100));
