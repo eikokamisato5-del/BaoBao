@@ -364,6 +364,18 @@ namespace GameVaultLauncher
                     return;
                 }
 
+                if (string.Equals(absPath, "/api/vault/upload-media", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SendJson(response, 405, "{\"ok\":false,\"error\":\"Method Not Allowed\"}");
+                        return;
+                    }
+                    if (!RequireAdmin(ctx, response)) return;
+                    HandleUploadMedia(ctx, response);
+                    return;
+                }
+
                 if (string.Equals(absPath, "/api/vault/clear", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
@@ -2260,7 +2272,146 @@ namespace GameVaultLauncher
             );
         }
 
-        private const int MaxRemoteImageBytes = 28 * 1024 * 1024;
+        private const int MaxRemoteImageBytes = 150 * 1024 * 1024;
+        private const long MaxUploadMediaBytes = 250L * 1024L * 1024L;
+
+        private static string ResolveMediaExtForUpload(byte[] data, string mimeHeader, string filenameHeader)
+        {
+            string detectedMime = DetectImageMimeFromBytes(data);
+            if (!string.IsNullOrEmpty(detectedMime))
+            {
+                int sIdx = detectedMime.IndexOf('/');
+                if (sIdx > 0 && sIdx < detectedMime.Length - 1)
+                {
+                    string mapped = MapDataUriSubtypeToExt(detectedMime.Substring(0, sIdx), detectedMime.Substring(sIdx + 1));
+                    if (!string.IsNullOrEmpty(mapped)) return mapped;
+                }
+            }
+
+            string cleanMime = (mimeHeader ?? "").Split(';')[0].Trim().ToLowerInvariant();
+            int mSlash = cleanMime.IndexOf('/');
+            if (mSlash > 0 && mSlash < cleanMime.Length - 1)
+            {
+                string kind = cleanMime.Substring(0, mSlash);
+                string subtype = cleanMime.Substring(mSlash + 1);
+                string mapped = MapDataUriSubtypeToExt(kind, subtype);
+                if (!string.IsNullOrEmpty(mapped)) return mapped;
+            }
+
+            if (!string.IsNullOrWhiteSpace(filenameHeader))
+            {
+                string decodedName = filenameHeader.Trim();
+                try { decodedName = Uri.UnescapeDataString(decodedName); } catch { }
+                string ext = (Path.GetExtension(decodedName) ?? "").Trim().ToLowerInvariant();
+                if (ext == ".jpeg") ext = ".jpg";
+                if (ext == ".png" || ext == ".jpg" || ext == ".webp" || ext == ".gif" || ext == ".bmp" || ext == ".avif" || ext == ".svg" || ext == ".ico" ||
+                    ext == ".mp4" || ext == ".webm" || ext == ".ogg" || ext == ".ogv" || ext == ".mov" || ext == ".m4v")
+                {
+                    return ext == ".ogv" ? ".ogg" : ext;
+                }
+            }
+            return "";
+        }
+
+        private static void HandleUploadMedia(HttpListenerContext ctx, HttpListenerResponse response)
+        {
+            if (ctx.Request.ContentLength64 > MaxUploadMediaBytes)
+            {
+                SendJson(response, 413, "{\"ok\":false,\"error\":\"Ảnh hoặc tệp media vượt quá giới hạn 250MB.\"}");
+                return;
+            }
+
+            string tmpUploadPath = "";
+            long totalBytes = 0;
+            byte[] headBuf = new byte[512];
+            int headLen = 0;
+            string hashHex = "";
+
+            lock (_vaultLock)
+            {
+                EnsureDataDirectories();
+            }
+
+            tmpUploadPath = Path.Combine(_mediaDir, "upload-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (SHA256 sha = SHA256.Create())
+                using (FileStream fs = new FileStream(tmpUploadPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                {
+                    byte[] buf = new byte[65536];
+                    int read;
+                    while ((read = ctx.Request.InputStream.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        totalBytes += read;
+                        if (totalBytes > MaxUploadMediaBytes)
+                        {
+                            SendJson(response, 413, "{\"ok\":false,\"error\":\"Ảnh hoặc tệp media vượt quá giới hạn 250MB.\"}");
+                            return;
+                        }
+                        if (headLen < headBuf.Length)
+                        {
+                            int copyLen = Math.Min(headBuf.Length - headLen, read);
+                            Buffer.BlockCopy(buf, 0, headBuf, headLen, copyLen);
+                            headLen += copyLen;
+                        }
+                        sha.TransformBlock(buf, 0, read, null, 0);
+                        fs.Write(buf, 0, read);
+                    }
+                    sha.TransformFinalBlock(new byte[0], 0, 0);
+                    byte[] hash = sha.Hash;
+                    StringBuilder hex = new StringBuilder(32);
+                    for (int i = 0; i < 16 && hash != null && i < hash.Length; i++)
+                    {
+                        hex.Append(hash[i].ToString("x2"));
+                    }
+                    hashHex = hex.ToString();
+                }
+
+                if (totalBytes == 0)
+                {
+                    SendJson(response, 400, "{\"ok\":false,\"error\":\"Dữ liệu tệp tải lên trống.\"}");
+                    return;
+                }
+
+                byte[] headExact = new byte[headLen];
+                if (headLen > 0) Buffer.BlockCopy(headBuf, 0, headExact, 0, headLen);
+
+                string mimeHeader = ctx.Request.Headers["X-Media-Mime"];
+                if (string.IsNullOrWhiteSpace(mimeHeader)) mimeHeader = ctx.Request.ContentType;
+                string filenameHeader = ctx.Request.Headers["X-Media-Filename"];
+                string ext = ResolveMediaExtForUpload(headExact, mimeHeader, filenameHeader);
+                if (string.IsNullOrEmpty(ext))
+                {
+                    SendJson(response, 415, "{\"ok\":false,\"error\":\"Định dạng ảnh hoặc video không được hỗ trợ.\"}");
+                    return;
+                }
+
+                string fileName = hashHex + ext;
+                lock (_vaultLock)
+                {
+                    EnsureDataDirectories();
+                    string destPath = Path.Combine(_mediaDir, fileName);
+                    if (!File.Exists(destPath))
+                    {
+                        File.Move(tmpUploadPath, destPath);
+                        tmpUploadPath = "";
+                    }
+                }
+
+                SendJson(
+                    response,
+                    200,
+                    "{\"ok\":true,\"path\":\"media/" + JsonEscape(fileName) + "\",\"bytes\":" + totalBytes + "}"
+                );
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tmpUploadPath) && File.Exists(tmpUploadPath))
+                {
+                    try { File.Delete(tmpUploadPath); } catch { }
+                }
+            }
+        }
 
         private static bool IsPrivateOrLoopbackIp(IPAddress ip)
         {
@@ -2392,8 +2543,8 @@ namespace GameVaultLauncher
                 }
                 req.AllowAutoRedirect = true;
                 req.MaximumAutomaticRedirections = 5;
-                req.Timeout = 9000;
-                req.ReadWriteTimeout = 9000;
+                req.Timeout = 20000;
+                req.ReadWriteTimeout = 30000;
 
                 using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
                 {
@@ -2402,7 +2553,7 @@ namespace GameVaultLauncher
                     contentType = (res.ContentType ?? "").Split(';')[0].Trim().ToLowerInvariant();
                     if (res.ContentLength > MaxRemoteImageBytes)
                     {
-                        errMsg = "Ảnh vượt quá giới hạn 28MB.";
+                        errMsg = "Ảnh vượt quá giới hạn 150MB.";
                         return false;
                     }
                     using (Stream stream = res.GetResponseStream())
@@ -2422,7 +2573,7 @@ namespace GameVaultLauncher
                                 total += read;
                                 if (total > MaxRemoteImageBytes)
                                 {
-                                    errMsg = "Ảnh vượt quá giới hạn 28MB.";
+                                    errMsg = "Ảnh vượt quá giới hạn 150MB.";
                                     return false;
                                 }
                                 ms.Write(buf, 0, read);

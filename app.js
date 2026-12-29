@@ -1579,9 +1579,11 @@
 
   function fileToCoverMediaDataUrl(file) {
     if (isVideoFile(file)) {
-      return fileToVideoDataUrl(file);
+      return file.size <= MAX_HIGH_RES_IMAGE_BYTES
+        ? uploadMediaFileToVault(file).then((p) => p || fileToVideoDataUrl(file))
+        : fileToVideoDataUrl(file);
     }
-    return fileToOptimizedDataUrl(file);
+    return fileToGameMediaSrc(file);
   }
 
   function sanitizeVideoUrl(url) {
@@ -1658,14 +1660,14 @@
   }
 
   function fileToVideoDataUrl(file) {
-    const MAX_VIDEO_BYTES = 160 * 1024 * 1024;
+    const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
     return new Promise((resolve, reject) => {
       if (!file || !file.type.startsWith('video/')) {
         reject(new Error('Tệp không phải định dạng video hợp lệ.'));
         return;
       }
       if (file.size > MAX_VIDEO_BYTES) {
-        reject(new Error('Video vượt quá 160MB. Vui lòng dùng link YouTube/MP4 hoặc clip ngắn hơn.'));
+        reject(new Error('Video vượt quá 250MB. Vui lòng dùng link YouTube/MP4 hoặc clip ngắn hơn.'));
         return;
       }
       const reader = new FileReader();
@@ -1738,27 +1740,146 @@
     }, 3000);
   }
 
-  // ---------- Image Compression ----------
-  function fileToOptimizedDataUrl(file, maxWidth = 1440, quality = 0.86) {
+  // ---------- Image Upload & Optimization ----------
+  const MAX_HIGH_RES_IMAGE_BYTES = 250 * 1024 * 1024;
+
+  async function uploadMediaFileToVault(fileOrBlob, fallbackName = 'image') {
+    if (!isAdminMode() || !fileOrBlob || fileOrBlob.size > MAX_HIGH_RES_IMAGE_BYTES) return '';
+    const fileName = fileOrBlob.name || fallbackName || 'image';
+    const fileMime = fileOrBlob.type || '';
+    try {
+      const resp = await fetch('/api/vault/upload-media', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': fileMime || 'application/octet-stream',
+          'X-Media-Mime': fileMime,
+          'X-Media-Filename': encodeURIComponent(fileName),
+        },
+        body: fileOrBlob,
+      });
+      if (resp.status === 413) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Ảnh vượt quá giới hạn 250 MB.');
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        const errData = await resp.json().catch(() => ({}));
+        if (!adminAuthPromptVisible && typeof window._onAdminSessionLost === 'function') {
+          window._onAdminSessionLost(errData?.error || 'Phiên Admin đã hết hạn hoặc bị khóa.');
+        }
+        throw new Error(errData?.error || 'Chưa đăng nhập Admin Local.');
+      }
+      if (!resp.ok) return '';
+      const data = await resp.json().catch(() => null);
+      if (data?.ok && isSafeRelativeMediaPath(data.path)) {
+        return data.path;
+      }
+    } catch (err) {
+      if (err?.message && (err.message.includes('250') || err.message.includes('Admin'))) throw err;
+    }
+    return '';
+  }
+
+  async function uploadDataUrlViaMediaEndpoint(dataUrl, baseName = 'media') {
+    if (!isAdminMode() || !dataUrl || typeof dataUrl !== 'string' || !/^data:(?:image|video)\//i.test(dataUrl)) {
+      return dataUrl;
+    }
+    if (/^data:image\/svg\+xml;utf8,/i.test(dataUrl)) return dataUrl;
+    try {
+      let blobOrFile = dataUrlToFile(dataUrl, baseName);
+      if (!blobOrFile) {
+        const r = await fetch(dataUrl);
+        blobOrFile = await r.blob();
+      }
+      if (blobOrFile && blobOrFile.size > 0) {
+        const uploaded = await uploadMediaFileToVault(blobOrFile, blobOrFile.name || baseName);
+        if (uploaded) return uploaded;
+      }
+    } catch {
+      // keep dataUrl fallback
+    }
+    return dataUrl;
+  }
+
+  async function externalizePendingMediaInGameObj(gameObj) {
+    if (!isAdminMode() || !gameObj || typeof gameObj !== 'object') return;
+    if (typeof gameObj.coverImage === 'string' && /^data:(?:image|video)\//i.test(gameObj.coverImage)) {
+      const nextCover = await uploadDataUrlViaMediaEndpoint(gameObj.coverImage, 'cover');
+      if (nextCover && nextCover !== gameObj.coverImage) {
+        gameObj.coverImage = nextCover;
+        if ($('gameIdInput')?.value === gameObj.id) {
+          state.formCoverImage = nextCover;
+        }
+      }
+    }
+    if (Array.isArray(gameObj.gallery) && gameObj.gallery.length > 0) {
+      let galleryUpdated = false;
+      for (let i = 0; i < gameObj.gallery.length; i++) {
+        const item = gameObj.gallery[i];
+        if (typeof item === 'string' && /^data:image\//i.test(item)) {
+          const nextItem = await uploadDataUrlViaMediaEndpoint(item, `gallery-${i + 1}`);
+          if (nextItem && nextItem !== item) {
+            gameObj.gallery[i] = nextItem;
+            galleryUpdated = true;
+          }
+        }
+      }
+      if (galleryUpdated && $('gameIdInput')?.value === gameObj.id) {
+        state.formGallery = [...gameObj.gallery];
+      }
+    }
+    if (Array.isArray(gameObj.gameplayVideos) && gameObj.gameplayVideos.length > 0) {
+      let videoUpdated = false;
+      for (let i = 0; i < gameObj.gameplayVideos.length; i++) {
+        const vid = gameObj.gameplayVideos[i];
+        if (vid && typeof vid.url === 'string' && /^data:video\//i.test(vid.url)) {
+          const nextUrl = await uploadDataUrlViaMediaEndpoint(vid.url, `video-${i + 1}`);
+          if (nextUrl && nextUrl !== vid.url) {
+            vid.url = nextUrl;
+            videoUpdated = true;
+          }
+        }
+      }
+      if (videoUpdated && $('gameIdInput')?.value === gameObj.id) {
+        state.formVideos = gameObj.gameplayVideos.map((v) => ({ ...v }));
+      }
+    }
+  }
+
+  async function fileToGameMediaSrc(file, options = {}) {
+    const isGifFile = Boolean(file && (file.type === 'image/gif' || /\.gif$/i.test(file.name || '')));
+    if (!file || (!file.type.startsWith('image/') && !isDroppedImageFile(file) && !isGifFile)) {
+      throw new Error('Tệp không phải hình ảnh hợp lệ.');
+    }
+    if (file.size > MAX_HIGH_RES_IMAGE_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      throw new Error(`Ảnh quá lớn (${mb} MB). Giới hạn tối đa là 250 MB/ảnh.`);
+    }
+    const uploadedPath = await uploadMediaFileToVault(file);
+    if (uploadedPath) return uploadedPath;
+    return fileToOptimizedDataUrl(file, options.maxWidth || 1440, options.quality || 0.86, { preserveOriginal: true });
+  }
+
+  function fileToOptimizedDataUrl(file, maxWidth = 1440, quality = 0.86, options = {}) {
     return new Promise((resolve, reject) => {
+      const preserveOriginal = Boolean(options && options.preserveOriginal);
       const isGifFile = Boolean(
         file && (file.type === 'image/gif' || /\.gif$/i.test(file.name || ''))
       );
-      if (!file || (!file.type.startsWith('image/') && !isGifFile)) {
+      if (!file || (!file.type.startsWith('image/') && !isDroppedImageFile(file) && !isGifFile)) {
         reject(new Error('Tệp không phải hình ảnh hợp lệ.'));
         return;
       }
-      if (isGifFile && file.size > 24 * 1024 * 1024) {
+      if (file.size > MAX_HIGH_RES_IMAGE_BYTES) {
         const mb = (file.size / (1024 * 1024)).toFixed(1);
-        reject(new Error(`File GIF quá lớn (${mb} MB). Nên dùng GIF dưới 24 MB để trình duyệt không bị tràn RAM (Out of Memory)!`));
+        reject(new Error(`Ảnh quá lớn (${mb} MB). Giới hạn tối đa là 250 MB/ảnh.`));
         return;
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
       reader.onload = () => {
         const rawDataUrl = reader.result;
-        // Keep animated GIFs or small PNG/SVG as-is
-        if (isGifFile || file.type === 'image/svg+xml' || file.size < 250 * 1024) {
+        if (preserveOriginal || isGifFile || file.type === 'image/svg+xml' || file.size < 250 * 1024) {
           resolve(rawDataUrl);
           return;
         }
@@ -2168,7 +2289,7 @@
   }
 
   async function resolveSingleUrlCandidateGroup(group, options = {}) {
-    const { maxWidth = 1440, quality = 0.86, allowVideo = false } = options;
+    const { maxWidth = 1440, quality = 0.86, allowVideo = false, preserveOriginal = false } = options;
     for (const cand of group) {
       const rawUrl = cand.url || '';
       if (!rawUrl) continue;
@@ -2176,7 +2297,9 @@
       if (/^data:image\//i.test(rawUrl)) {
         const f = dataUrlToFile(rawUrl, cand.name || 'web-image');
         if (f) {
-          const src = await fileToOptimizedDataUrl(f, maxWidth, quality);
+          const src = preserveOriginal
+            ? await fileToGameMediaSrc(f, { maxWidth, quality })
+            : await fileToOptimizedDataUrl(f, maxWidth, quality);
           return { src, isVideo: false, name: cand.name || '', fetchedLocally: true };
         }
         return { src: rawUrl, isVideo: false, name: cand.name || '', fetchedLocally: true };
@@ -2194,7 +2317,9 @@
 
       const downloadedFile = await fetchExternalImageAsFile(rawUrl, cand.referer || '', cand.name || 'web-image');
       if (downloadedFile) {
-        const src = await fileToOptimizedDataUrl(downloadedFile, maxWidth, quality);
+        const src = preserveOriginal
+          ? await fileToGameMediaSrc(downloadedFile, { maxWidth, quality })
+          : await fileToOptimizedDataUrl(downloadedFile, maxWidth, quality);
         return {
           src,
           isVideo: false,
@@ -2241,7 +2366,7 @@
   }
 
   async function resolveExtractedMediaItems(extracted, options = {}) {
-    const { maxWidth = 1440, quality = 0.86, allowVideo = false, multiple = false } = options;
+    const { maxWidth = 1440, quality = 0.86, allowVideo = false, multiple = false, preserveOriginal = false } = options;
     const resolved = [];
     const seenSrcs = new Set();
     let failedCount = 0;
@@ -2258,7 +2383,13 @@
     for (const file of filesToUse) {
       try {
         const isVid = allowVideo && isVideoFile(file);
-        const src = isVid ? await fileToVideoDataUrl(file) : await fileToOptimizedDataUrl(file, maxWidth, quality);
+        const src = isVid
+          ? file.size <= MAX_HIGH_RES_IMAGE_BYTES
+            ? (await uploadMediaFileToVault(file)) || (await fileToVideoDataUrl(file))
+            : await fileToVideoDataUrl(file)
+          : preserveOriginal
+            ? await fileToGameMediaSrc(file, { maxWidth, quality })
+            : await fileToOptimizedDataUrl(file, maxWidth, quality);
         pushUniqueResolved({
           src,
           isVideo: isVid,
@@ -2279,7 +2410,7 @@
 
     for (const group of extracted.urlGroups) {
       try {
-        const item = await resolveSingleUrlCandidateGroup(group, { maxWidth, quality, allowVideo });
+        const item = await resolveSingleUrlCandidateGroup(group, { maxWidth, quality, allowVideo, preserveOriginal });
         if (item?.unsupportedVideo) {
           sawUnsupportedVideo = true;
           continue;
@@ -4059,13 +4190,19 @@
             exePath
               ? `<button type="button" class="btn btn-primary btn-sm card-open-btn card-play-exe-btn" data-action="play-exe" title="Khởi động ${escapeHtml(exePath)}">
                    ▶ Chơi Game
+                 </button>
+                 <button type="button" class="btn btn-secondary btn-sm card-detail-btn" data-action="detail" title="Xem mô tả, link tải &amp; mật khẩu">
+                   Chi tiết
                  </button>`
               : primaryUrl
                 ? `<a class="btn btn-primary btn-sm card-open-btn" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" data-action="open">
                      Chơi Ngay ↗
-                   </a>`
+                   </a>
+                   <button type="button" class="btn btn-secondary btn-sm card-detail-btn" data-action="detail" title="Xem mô tả, link tải &amp; mật khẩu">
+                     Chi tiết
+                   </button>`
                 : `<button type="button" class="btn btn-primary btn-sm card-open-btn" data-action="detail">
-                     Chơi Ngay ↗
+                     Xem chi tiết
                    </button>`
           }
         </div>
@@ -5985,6 +6122,7 @@
   }
 
   async function persistGameRecord(gameObj, existing) {
+    await externalizePendingMediaInGameObj(gameObj);
     await storage.put(gameObj);
     if (existing) {
       const idx = state.games.findIndex((g) => g.id === existing.id);
@@ -6043,7 +6181,7 @@
           $('gameIdInput').value = '';
         }
         console.error(err);
-        setAutoSaveStatus('⚠ Lỗi tự động lưu (ảnh quá lớn)', 'pending');
+        setAutoSaveStatus(`⚠ Lỗi tự động lưu${err?.message ? `: ${err.message}` : ''}`, 'pending');
       } finally {
         isAutoSaving = false;
         activeAutoSavePromise = null;
@@ -6254,7 +6392,7 @@
       $('gameModalBackdrop').hidden = true;
     } catch (err) {
       console.error(err);
-      showToast('Không thể lưu dữ liệu. Có thể dung lượng ảnh quá lớn.', 'error');
+      showToast(err?.message ? `Không thể lưu dữ liệu: ${err.message}` : 'Không thể lưu dữ liệu.', 'error');
     }
   }
 
@@ -7088,7 +7226,7 @@
     const entries = [];
     for (const file of validFiles) {
       try {
-        const src = await fileToOptimizedDataUrl(file);
+        const src = await fileToGameMediaSrc(file);
         entries.push({
           src,
           name: file.name ? file.name.replace(/\.[^.]+$/, '') : 'Ảnh mới',
@@ -7663,7 +7801,7 @@
         thumb.title = imgItem.caption;
         thumb.innerHTML = isVid
           ? `<video src="${escapeHtml(imgItem.src)}" muted autoplay loop playsinline preload="metadata"></video>`
-          : `<img src="${escapeHtml(imgItem.src)}" alt="${escapeHtml(imgItem.caption)}" loading="lazy" decoding="async" />`;
+          : `<img src="${escapeHtml(imgItem.src)}" alt="${escapeHtml(imgItem.caption)}" loading="eager" decoding="async" />`;
         thumb.addEventListener('click', (e) => {
           e.stopPropagation();
           hideGameHoverPopover();
@@ -9070,7 +9208,7 @@
       e.target.value = '';
     });
 
-    bindMediaDropzone(dropzone, { allowVideo: true, multiple: false }, (result, extracted) => {
+    bindMediaDropzone(dropzone, { allowVideo: true, multiple: false, preserveOriginal: true }, (result, extracted) => {
       if (result.sawUnsupportedVideo && result.items.length === 0) {
         showToast('Link YouTube/Vimeo không làm <video> bìa trực tiếp được. Hãy kéo ảnh hoặc link video (.mp4/.webm).', 'error');
         return;
@@ -9659,7 +9797,7 @@
           e.preventDefault();
           try {
             if (isVideoFile(file)) {
-              const videoUrl = await fileToVideoDataUrl(file);
+              const videoUrl = (await uploadMediaFileToVault(file)) || (await fileToVideoDataUrl(file));
               state.formCoverImage = videoUrl;
               state.formCoverTransform = { ...DEFAULT_COVER_TRANSFORM };
               $('coverUrlInput').value = '';
@@ -9668,18 +9806,18 @@
               showToast('Đã dán video bìa từ clipboard!', 'success');
               break;
             }
-            const dataUrl = await fileToOptimizedDataUrl(file);
+            const dataUrl = await fileToGameMediaSrc(file);
             if (!state.formCoverImage) {
               state.formCoverImage = dataUrl;
               state.formCoverTransform = { ...DEFAULT_COVER_TRANSFORM };
               renderCoverPreview();
               scheduleAutoSave(0);
-              showToast('Đã dán ảnh bìa từ clipboard!', 'success');
+              showToast('Đã dán ảnh bìa chất lượng gốc từ clipboard!', 'success');
             } else {
               state.formGallery.push(dataUrl);
               renderFormGallery();
               scheduleAutoSave(0);
-              showToast('Đã thêm ảnh chụp vào thư viện ảnh đi kèm!', 'success');
+              showToast('Đã thêm ảnh chất lượng gốc vào mục ảnh game!', 'success');
             }
           } catch (err) {
             showToast(err.message, 'error');
@@ -9712,7 +9850,7 @@
         if (isModalOpen('photoModalBackdrop')) {
           e.preventDefault();
           try {
-            state.photoModalSrc = await fileToOptimizedDataUrl(file);
+            state.photoModalSrc = await fileToGameMediaSrc(file);
             $('photoUrlInput').value = '';
             updatePhotoModalPreview();
             showToast('Đã dán ảnh từ clipboard!', 'success');
@@ -10093,21 +10231,24 @@
     });
 
     async function addFilesToFormGallery(fileList) {
-      const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
+      const files = Array.from(fileList || []).filter((f) => isDroppedImageFile(f));
       const addedUrls = [];
+      let lastErrMsg = '';
       for (const file of files) {
         try {
-          const dataUrl = await fileToOptimizedDataUrl(file);
-          state.formGallery.push(dataUrl);
-          addedUrls.push(dataUrl);
-        } catch {
-          // skip invalid file
+          const src = await fileToGameMediaSrc(file);
+          state.formGallery.push(src);
+          addedUrls.push(src);
+        } catch (err) {
+          if (err?.message) lastErrMsg = err.message;
         }
       }
       if (addedUrls.length > 0) {
         renderFormGallery();
         scheduleAutoSave(0);
-        showToast(`Đã thêm ${addedUrls.length} ảnh đi kèm!`, 'success');
+        showToast(`Đã thêm ${addedUrls.length} ảnh đi kèm chất lượng gốc!`, 'success');
+      } else if (lastErrMsg) {
+        showToast(lastErrMsg, 'error');
       }
     }
 
@@ -10117,7 +10258,7 @@
     });
 
     const formGalleryEl = $('formGalleryGrid');
-    bindMediaDropzone(formGalleryEl, { allowVideo: false, multiple: true }, (result, extracted) => {
+    bindMediaDropzone(formGalleryEl, { allowVideo: false, multiple: true, preserveOriginal: true }, (result, extracted) => {
       if (result.items.length === 0) {
         showToast('Không tải được ảnh đi kèm từ nội dung đã kéo.', 'error');
         return;
@@ -10280,11 +10421,17 @@
       let added = 0;
       for (const file of files) {
         try {
-          const dataUrl = await fileToVideoDataUrl(file);
+          if (!file || !file.type.startsWith('video/')) {
+            throw new Error('Tệp không phải định dạng video hợp lệ.');
+          }
+          if (file.size > MAX_HIGH_RES_IMAGE_BYTES) {
+            throw new Error('Video vượt quá giới hạn 250MB.');
+          }
+          const mediaUrl = (await uploadMediaFileToVault(file)) || (await fileToVideoDataUrl(file));
           state.formVideos.push({
             id: generateId(),
             title: file.name.replace(/\.[^.]+$/, '') || 'Gameplay Video',
-            url: dataUrl,
+            url: mediaUrl,
           });
           added++;
         } catch (err) {
