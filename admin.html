@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="logo-yashiro.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=20261230c" />
+  <link rel="stylesheet" href="styles.css?v=20261230f" />
 </head>
 <body data-app-mode="admin">
   <!-- Admin Local Auth Lock / Setup Overlay -->
@@ -57,6 +57,8 @@
   <!-- Custom Wallpaper Background Layer -->
   <div class="app-bg-layer" id="appBgLayer" hidden>
     <img id="appBgImage" alt="" />
+    <canvas id="appBgCanvas" class="app-bg-canvas" hidden></canvas>
+    <video id="appBgVideo" class="app-bg-video" autoplay muted playsinline hidden></video>
     <div class="app-bg-scrim" id="appBgScrim"></div>
   </div>
 
@@ -824,7 +826,7 @@
                 </div>
                 <div class="cover-dropzone" id="coverDropzone" tabindex="0">
                   <img id="coverPreviewImg" class="cover-preview-img" alt="Xem trước ảnh bìa" draggable="false" hidden />
-                  <video id="coverPreviewVideo" class="cover-preview-img" autoplay muted loop playsinline hidden></video>
+                  <video id="coverPreviewVideo" class="cover-preview-img" autoplay muted playsinline disablePictureInPicture hidden></video>
                   <span class="cover-drag-hint" id="coverDragHint" hidden>✋ Kéo trên bìa để dịch chuyển</span>
                   <div class="dropzone-placeholder" id="coverPlaceholder">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -833,7 +835,7 @@
                       <polyline points="21 15 16 10 5 21"></polyline>
                     </svg>
                     <p><strong>Kéo &amp; thả ảnh hoặc video bìa</strong> (từ máy hoặc web khác), bấm chọn file hoặc <strong>Ctrl+V</strong></p>
-                    <span>Hỗ trợ JPG, PNG, WebP, GIF động, MP4, WebM, MOV</span>
+                    <span>Hỗ trợ JPG, PNG, WebP, GIF động &amp; Video (tự tắt tiếng &amp; chạy xuôi-ngược như GIF)</span>
                   </div>
                   <div class="cover-actions-overlay" id="coverOverlayActions" hidden>
                     <button type="button" class="btn btn-primary btn-sm" id="editCoverBtn">✂ Cắt / Chỉnh bìa</button>
@@ -916,7 +918,8 @@
     <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
       <div class="detail-hero" id="detailHero">
         <img id="detailHeroImg" alt="" />
-        <video id="detailHeroVideo" autoplay muted loop playsinline hidden></video>
+        <canvas id="detailHeroCanvas" class="detail-hero-gif-canvas" hidden></canvas>
+        <video id="detailHeroVideo" autoplay muted playsinline hidden></video>
         <div class="detail-hero-gradient"></div>
         <button type="button" class="btn btn-ghost btn-icon detail-close-btn" id="closeDetailModalBtn" aria-label="Đóng">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1088,7 +1091,7 @@
           <div class="cover-pan-stage-wrap">
             <div class="cover-pan-stage" id="coverPanStage" style="aspect-ratio: 16 / 9;">
               <img id="coverPanImg" alt="Kéo để chỉnh vị trí ảnh bìa" draggable="false" />
-              <video id="coverPanVideo" autoplay muted loop playsinline hidden></video>
+              <video id="coverPanVideo" autoplay muted playsinline disablePictureInPicture hidden></video>
               <div class="cover-pan-grid-overlay" aria-hidden="true"></div>
             </div>
           </div>
@@ -1176,23 +1179,24 @@
           <label>Ảnh nền phía sau các thư mục &amp; kho game</label>
           <div class="bg-dropzone" id="bgDropzone" tabindex="0">
             <img id="bgPreviewImg" class="bg-preview-img" alt="Xem trước hình nền" hidden />
+            <video id="bgPreviewVideo" class="bg-preview-img" autoplay muted playsinline hidden></video>
             <div class="dropzone-placeholder" id="bgDropzonePlaceholder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                 <circle cx="8.5" cy="8.5" r="1.5"></circle>
                 <polyline points="21 15 16 10 5 21"></polyline>
               </svg>
-              <p><strong>Kéo &amp; thả ảnh nền</strong> (từ máy hoặc web khác), bấm chọn file hoặc <strong>Ctrl+V</strong></p>
-              <span>Hỗ trợ JPG, PNG, WebP, GIF động hiển thị xuyên suốt phía sau</span>
+              <p><strong>Kéo &amp; thả ảnh hoặc video nền</strong> (từ máy hoặc web khác), bấm chọn file hoặc <strong>Ctrl+V</strong></p>
+              <span>Hỗ trợ JPG, PNG, WebP, GIF động &amp; Video MP4/WebM (tự phát xuôi &amp; ngược liền mạch)</span>
             </div>
             <div class="cover-actions-overlay" id="bgOverlayActions" hidden>
               <button type="button" class="btn btn-secondary btn-sm" id="changeBgBtn">Đổi hình nền</button>
               <button type="button" class="btn btn-danger btn-sm" id="clearBgImageBtn">Xóa hình nền</button>
             </div>
           </div>
-          <input type="file" id="bgFileInput" accept="image/*,.gif" hidden />
+          <input type="file" id="bgFileInput" accept="image/*,.gif,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden />
           <div class="url-image-row">
-            <input type="url" id="bgUrlInput" placeholder="Hoặc dán URL hình nền (https://...)" />
+            <input type="url" id="bgUrlInput" placeholder="Hoặc dán URL hình ảnh / GIF / video nền (https://...)" />
             <button type="button" class="btn btn-secondary" id="applyBgUrlBtn">Áp dụng</button>
           </div>
         </div>
@@ -1223,7 +1227,7 @@
           </label>
           <label class="checkbox-pill">
             <input type="checkbox" id="ayakaCursorToggle" checked />
-            <span>🪭 Con trỏ quạt Kamisato Ayaka kèm hiệu ứng tuyết bay phía sau</span>
+            <span>🌸 Con trỏ Ayaka Kamisato (Springbloom Missive) kèm hiệu ứng tuyết</span>
           </label>
         </div>
 
@@ -1432,6 +1436,7 @@
   <!-- Toast Notifications -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261230d" defer></script>
+  <script src="ayaka-cursors.js?v=20261230e" defer></script>
+  <script src="app.js?v=20261230g" defer></script>
 </body>
 </html>

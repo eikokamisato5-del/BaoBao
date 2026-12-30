@@ -77,11 +77,16 @@ namespace GameVaultLauncher
         private static void Main(string[] args)
         {
             bool isHeadlessCheck = false;
+            bool openAdminPage = false;
             foreach (string arg in args)
             {
                 if (string.Equals(arg, "--no-browser", StringComparison.OrdinalIgnoreCase))
                 {
                     isHeadlessCheck = true;
+                }
+                else if (string.Equals(arg, "--admin", StringComparison.OrdinalIgnoreCase))
+                {
+                    openAdminPage = true;
                 }
             }
 
@@ -91,7 +96,7 @@ namespace GameVaultLauncher
                 if (!createdNew)
                 {
                     // Đã có instance đang chạy -> chỉ cần mở lại trình duyệt
-                    OpenBrowser(string.Format("http://localhost:{0}/", DefaultPort));
+                    OpenBrowser(string.Format("http://localhost:{0}/{1}", DefaultPort, openAdminPage ? "admin.html" : ""));
                     return;
                 }
 
@@ -139,7 +144,7 @@ namespace GameVaultLauncher
 
                 if (!isHeadlessCheck)
                 {
-                    OpenBrowser(_appUrl);
+                    OpenBrowser(openAdminPage ? (_appUrl + "admin.html") : _appUrl);
                 }
 
                 Application.Run();

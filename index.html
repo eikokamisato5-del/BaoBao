@@ -12,12 +12,14 @@
   <link rel="apple-touch-icon" href="logo-yashiro.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=20261230c" />
+  <link rel="stylesheet" href="styles.css?v=20261230f" />
 </head>
 <body data-app-mode="viewer">
   <!-- Custom Wallpaper Background Layer -->
   <div class="app-bg-layer" id="appBgLayer" hidden>
     <img id="appBgImage" alt="" />
+    <canvas id="appBgCanvas" class="app-bg-canvas" hidden></canvas>
+    <video id="appBgVideo" class="app-bg-video" autoplay muted playsinline hidden></video>
     <div class="app-bg-scrim" id="appBgScrim"></div>
   </div>
 
@@ -297,7 +299,8 @@
     <div class="modal modal-xl" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
       <div class="detail-hero" id="detailHero">
         <img id="detailHeroImg" alt="" />
-        <video id="detailHeroVideo" autoplay muted loop playsinline hidden></video>
+        <canvas id="detailHeroCanvas" class="detail-hero-gif-canvas" hidden></canvas>
+        <video id="detailHeroVideo" autoplay muted playsinline hidden></video>
         <div class="detail-hero-gradient"></div>
         <button type="button" class="btn btn-ghost btn-icon detail-close-btn" id="closeDetailModalBtn" aria-label="Đóng">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -426,6 +429,7 @@
   <!-- Toast Notifications -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261230d" defer></script>
+  <script src="ayaka-cursors.js?v=20261230e" defer></script>
+  <script src="app.js?v=20261230g" defer></script>
 </body>
 </html>

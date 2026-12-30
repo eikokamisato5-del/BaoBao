@@ -5,8 +5,83 @@ $rootDir = Split-Path -Parent $launcherDir
 $icoPath = Join-Path $launcherDir "gamevault.ico"
 $csPath  = Join-Path $launcherDir "GameVault.cs"
 $exePath = Join-Path $rootDir "KhoNhaYashiro.exe"
+$logoPngPath = Join-Path $rootDir "logo-yashiro.png"
 
 Add-Type -AssemblyName System.Drawing
+
+function New-MultiSizeIcoFromPng {
+  param(
+    [string]$PngPath,
+    [string]$OutPath
+  )
+
+  $srcImg = [System.Drawing.Image]::FromFile($PngPath)
+  try {
+    $sizes = @(256, 64, 48, 32, 16)
+    $entries = New-Object System.Collections.Generic.List[object]
+
+    foreach ($sz in $sizes) {
+      $bmp = New-Object System.Drawing.Bitmap($sz, $sz, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.Clear([System.Drawing.Color]::Transparent)
+      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+      $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+
+      $pad = [Math]::Max(1, [int][Math]::Round($sz * 0.04))
+      $avail = $sz - ($pad * 2)
+      $scale = [Math]::Min($avail / [double]$srcImg.Width, $avail / [double]$srcImg.Height)
+      $drawW = [int][Math]::Round($srcImg.Width * $scale)
+      $drawH = [int][Math]::Round($srcImg.Height * $scale)
+      $drawX = [int][Math]::Floor(($sz - $drawW) / 2.0)
+      $drawY = [int][Math]::Floor(($sz - $drawH) / 2.0)
+
+      $g.DrawImage($srcImg, $drawX, $drawY, $drawW, $drawH)
+      $g.Dispose()
+
+      $ms = New-Object System.IO.MemoryStream
+      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $bytes = $ms.ToArray()
+      $ms.Dispose()
+      $bmp.Dispose()
+
+      $entries.Add([PSCustomObject]@{ Size = $sz; Bytes = $bytes })
+    }
+
+    $fs = [System.IO.File]::Create($OutPath)
+    $bw = New-Object System.IO.BinaryWriter($fs)
+    try {
+      # ICONDIR: reserved(0), type(1=icon), count
+      $bw.Write([uint16]0)
+      $bw.Write([uint16]1)
+      $bw.Write([uint16]$entries.Count)
+
+      $offset = 6 + (16 * $entries.Count)
+      foreach ($e in $entries) {
+        $dimByte = if ($e.Size -ge 256) { [byte]0 } else { [byte]$e.Size }
+        $bw.Write($dimByte)
+        $bw.Write($dimByte)
+        $bw.Write([byte]0)
+        $bw.Write([byte]0)
+        $bw.Write([uint16]1)
+        $bw.Write([uint16]32)
+        $bw.Write([uint32]$e.Bytes.Length)
+        $bw.Write([uint32]$offset)
+        $offset += $e.Bytes.Length
+      }
+
+      foreach ($e in $entries) {
+        $bw.Write($e.Bytes)
+      }
+      $bw.Flush()
+    } finally {
+      $bw.Dispose()
+      $fs.Dispose()
+    }
+  } finally {
+    $srcImg.Dispose()
+  }
+}
 
 function New-GameVaultIcon {
   param([string]$OutPath)
@@ -98,7 +173,12 @@ function New-GameVaultIcon {
 }
 
 Write-Host "Generating icon..."
-New-GameVaultIcon -OutPath $icoPath
+if (Test-Path $logoPngPath) {
+  Write-Host "Using web logo: $logoPngPath"
+  New-MultiSizeIcoFromPng -PngPath $logoPngPath -OutPath $icoPath
+} else {
+  New-GameVaultIcon -OutPath $icoPath
+}
 
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) {

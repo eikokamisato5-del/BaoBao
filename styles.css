@@ -92,7 +92,9 @@ html[data-theme="light"] body {
   contain: strict;
 }
 
-.app-bg-layer img {
+.app-bg-layer img,
+.app-bg-layer canvas,
+.app-bg-layer video {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -104,7 +106,9 @@ html[data-theme="light"] body {
   transition: opacity 0.2s ease;
 }
 
-.app-bg-layer img.no-blur {
+.app-bg-layer img.no-blur,
+.app-bg-layer canvas.no-blur,
+.app-bg-layer video.no-blur {
   filter: none;
   transform: none;
 }
@@ -133,18 +137,19 @@ html[data-theme="light"] .app-bg-scrim {
   z-index: 9999;
 }
 
-/* Kamisato Ayaka Cryo Folding Fan Cursor */
+/* Kamisato Ayaka (Springbloom Missive) Full Animated Cursor Pack */
 body.ayaka-cursor-enabled {
-  --ayaka-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='38' height='38' viewBox='0 0 38 38'%3E%3Cdefs%3E%3ClinearGradient id='iceFan' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='48%25' stop-color='%23cfefff'/%3E%3Cstop offset='100%25' stop-color='%235bc8fb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%3E%3Cpath d='M19 25 L4.3 8.6 A22 22 0 0 1 35.8 10.8 Z' fill='url(%23iceFan)' stroke='%231e294b' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M19 25 L8.6 5.6 M19 25 L14.5 3.6 M19 25 L20.5 3.1 M19 25 L26.5 4.3 M19 25 L31.6 7.1' stroke='%230ea5e9' stroke-opacity='0.45' stroke-width='0.9'/%3E%3Cpath d='M19 25 L12.5 17.8 A8.8 8.8 0 0 1 25.5 18.6 Z' fill='%231e294b' opacity='0.88'/%3E%3Ccircle cx='19.5' cy='11.2' r='3.1' fill='%23ffb7c5' fill-opacity='0.78' stroke='%23ffffff' stroke-width='0.9'/%3E%3Ccircle cx='19.5' cy='11.2' r='1.1' fill='%23fef08a'/%3E%3Cpath d='M4.3 8.6 L19 25 L35.8 10.8' fill='none' stroke='%23e6c36a' stroke-width='1.2' stroke-linecap='round'/%3E%3Ccircle cx='19' cy='25' r='2.3' fill='%23e6c36a' stroke='%231e294b' stroke-width='1'/%3E%3Cpath d='M19 27.2 Q17 31 18.4 35.5 M19 27.2 Q21 31.2 20.5 35' stroke='%23f43f5e' stroke-width='1.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='4.3' cy='8.6' r='1.4' fill='%23bae6fd'/%3E%3C/g%3E%3C/svg%3E");
-  --ayaka-cursor-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='38' height='38' viewBox='0 0 38 38'%3E%3Cdefs%3E%3ClinearGradient id='iceFanH' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='45%25' stop-color='%23e0f2fe'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg%3E%3Cpath d='M19 25 L4.3 8.6 A22 22 0 0 1 35.8 10.8 Z' fill='url(%23iceFanH)' stroke='%230284c7' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M19 25 L8.6 5.6 M19 25 L14.5 3.6 M19 25 L20.5 3.1 M19 25 L26.5 4.3 M19 25 L31.6 7.1' stroke='%230ea5e9' stroke-opacity='0.6' stroke-width='0.95'/%3E%3Cpath d='M19 25 L12.5 17.8 A8.8 8.8 0 0 1 25.5 18.6 Z' fill='%231e294b'/%3E%3Ccircle cx='19.5' cy='11.2' r='3.4' fill='%23f47ba8' fill-opacity='0.9' stroke='%23ffffff' stroke-width='1'/%3E%3Ccircle cx='19.5' cy='11.2' r='1.2' fill='%23fef08a'/%3E%3Cpath d='M4.3 8.6 L19 25 L35.8 10.8' fill='none' stroke='%23facc15' stroke-width='1.35' stroke-linecap='round'/%3E%3Ccircle cx='19' cy='25' r='2.4' fill='%23facc15' stroke='%231e294b' stroke-width='1'/%3E%3Cpath d='M19 27.2 Q17 31 18.4 35.5 M19 27.2 Q21 31.2 20.5 35' stroke='%23fb7185' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='4.3' cy='8.6' r='2' fill='%23ffffff' stroke='%2338bdf8' stroke-width='0.9'/%3E%3C/g%3E%3C/svg%3E");
-  cursor: var(--ayaka-cursor) 4 8, auto;
+  cursor: var(--ayaka-cur-pointer, auto);
 }
 
-body.ayaka-cursor-enabled button,
+body.ayaka-cursor-enabled button:not(:disabled),
 body.ayaka-cursor-enabled a,
-body.ayaka-cursor-enabled select,
+body.ayaka-cursor-enabled select:not(:disabled),
+body.ayaka-cursor-enabled summary,
+body.ayaka-cursor-enabled [role="button"],
 body.ayaka-cursor-enabled .game-card,
 body.ayaka-cursor-enabled .card-cover-wrap,
+body.ayaka-cursor-enabled .card-title,
 body.ayaka-cursor-enabled .pill-tab,
 body.ayaka-cursor-enabled .main-nav-tab,
 body.ayaka-cursor-enabled .view-btn,
@@ -152,19 +157,108 @@ body.ayaka-cursor-enabled .tag-chip,
 body.ayaka-cursor-enabled .quick-tag-btn,
 body.ayaka-cursor-enabled .title-font-chip,
 body.ayaka-cursor-enabled .dropdown-item,
+body.ayaka-cursor-enabled .context-menu-item,
 body.ayaka-cursor-enabled .checkbox-pill,
 body.ayaka-cursor-enabled .checkbox-row,
 body.ayaka-cursor-enabled .photo-card,
 body.ayaka-cursor-enabled .bg-dropzone,
-body.ayaka-cursor-enabled .cover-dropzone {
-  cursor: var(--ayaka-cursor-hover) 4 8, pointer;
+body.ayaka-cursor-enabled .cover-dropzone,
+body.ayaka-cursor-enabled .side-page-zone,
+body.ayaka-cursor-enabled .stat-card,
+body.ayaka-cursor-enabled .page-btn:not(:disabled),
+body.ayaka-cursor-enabled .source-team-btn,
+body.ayaka-cursor-enabled .carousel-group-tag-row,
+body.ayaka-cursor-enabled .title-dup-view-btn,
+body.ayaka-cursor-enabled .detail-close-btn,
+body.ayaka-cursor-enabled .lightbox-close,
+body.ayaka-cursor-enabled .lightbox-nav,
+body.ayaka-cursor-enabled .hover-popover-close {
+  cursor: var(--ayaka-cur-link, pointer);
+}
+
+body.ayaka-cursor-enabled .detail-gallery-thumb,
+body.ayaka-cursor-enabled .lightbox-all-item,
+body.ayaka-cursor-enabled .hover-popover-thumb,
+body.ayaka-cursor-enabled .detail-hero img,
+body.ayaka-cursor-enabled .detail-hero canvas,
+body.ayaka-cursor-enabled .detail-hero video,
+body.ayaka-cursor-enabled .topbar-fav-btn,
+body.ayaka-cursor-enabled .fav-float-btn:not(span) {
+  cursor: var(--ayaka-cur-alt, zoom-in);
 }
 
 body.ayaka-cursor-enabled input[type="text"],
 body.ayaka-cursor-enabled input[type="search"],
 body.ayaka-cursor-enabled input[type="url"],
-body.ayaka-cursor-enabled textarea {
-  cursor: text;
+body.ayaka-cursor-enabled input[type="password"],
+body.ayaka-cursor-enabled input[type="number"],
+body.ayaka-cursor-enabled input[type="email"],
+body.ayaka-cursor-enabled textarea,
+body.ayaka-cursor-enabled [contenteditable="true"] {
+  cursor: var(--ayaka-cur-text, text);
+}
+
+body.ayaka-cursor-enabled button:disabled,
+body.ayaka-cursor-enabled input:disabled,
+body.ayaka-cursor-enabled select:disabled,
+body.ayaka-cursor-enabled .page-btn:disabled,
+body.ayaka-cursor-enabled [aria-disabled="true"] {
+  cursor: var(--ayaka-cur-unavailable, not-allowed);
+}
+
+body.ayaka-cursor-enabled .git-push-btn.is-pushing,
+body.ayaka-cursor-enabled .git-push-btn:disabled,
+body.ayaka-cursor-enabled.is-busy-cursor {
+  cursor: var(--ayaka-cur-busy, wait);
+}
+
+body.ayaka-cursor-enabled.is-working-cursor {
+  cursor: var(--ayaka-cur-work, progress);
+}
+
+body.ayaka-cursor-enabled .cover-pan-stage,
+body.ayaka-cursor-enabled .cover-pan-stage:active,
+body.ayaka-cursor-enabled .cover-inline-pannable,
+body.ayaka-cursor-enabled .cover-inline-pannable.is-panning,
+body.ayaka-cursor-enabled .cover-crop-box,
+body.ayaka-cursor-enabled [draggable="true"] {
+  cursor: var(--ayaka-cur-move, move);
+}
+
+body.ayaka-cursor-enabled .cover-crop-overlay {
+  cursor: var(--ayaka-cur-cross, crosshair);
+}
+
+body.ayaka-cursor-enabled .bg-dropzone.drag-over,
+body.ayaka-cursor-enabled .cover-dropzone.drag-over,
+body.ayaka-cursor-enabled .gallery-upload-banner.drag-over {
+  cursor: var(--ayaka-cur-hand, copy);
+}
+
+body.ayaka-cursor-enabled .crop-handle.nw,
+body.ayaka-cursor-enabled .crop-handle.se {
+  cursor: var(--ayaka-cur-dgn1, nwse-resize);
+}
+
+body.ayaka-cursor-enabled .crop-handle.ne,
+body.ayaka-cursor-enabled .crop-handle.sw {
+  cursor: var(--ayaka-cur-dgn2, nesw-resize);
+}
+
+body.ayaka-cursor-enabled .crop-handle.e,
+body.ayaka-cursor-enabled .crop-handle.w,
+body.ayaka-cursor-enabled input[type="range"] {
+  cursor: var(--ayaka-cur-horz, ew-resize);
+}
+
+body.ayaka-cursor-enabled .crop-handle.n,
+body.ayaka-cursor-enabled .crop-handle.s {
+  cursor: var(--ayaka-cur-vert, ns-resize);
+}
+
+body.ayaka-cursor-enabled .help-cursor,
+body.ayaka-cursor-enabled [data-help] {
+  cursor: var(--ayaka-cur-help, help);
 }
 
 /* Glassmorphism behind folders & cards when custom background is active */
@@ -1028,6 +1122,7 @@ html[data-theme="light"] .icon-sun {
 }
 
 .card-cover-img,
+.card-cover-gif-canvas,
 .card-cover-video {
   width: 100%;
   height: 100%;
@@ -1040,16 +1135,19 @@ html[data-theme="light"] .icon-sun {
 }
 
 .game-card:hover .card-cover-img,
+.game-card:hover .card-cover-gif-canvas,
 .game-card:hover .card-cover-video {
   transform: scale(calc(var(--cover-zoom, 1) * 1.04));
 }
 
 .card-cover-img.is-gif-cover,
+.card-cover-gif-canvas,
 .card-cover-video {
   transition: none;
 }
 
 .game-card:hover .card-cover-img.is-gif-cover,
+.game-card:hover .card-cover-gif-canvas,
 .game-card:hover .card-cover-video {
   transform: scale(var(--cover-zoom, 1));
 }
@@ -3500,6 +3598,7 @@ html[data-theme="light"] .audit-btn-badge {
 }
 
 .detail-hero img,
+.detail-hero canvas,
 .detail-hero video {
   width: 100%;
   height: 100%;
@@ -3508,6 +3607,7 @@ html[data-theme="light"] .audit-btn-badge {
   transform-origin: var(--cover-x, 50%) var(--cover-y, 50%);
   transform: scale(var(--cover-zoom, 1));
   display: block;
+  cursor: zoom-in;
 }
 
 .detail-hero-gradient {

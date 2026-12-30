@@ -224,6 +224,397 @@
     imgEl.style.setProperty('--cover-zoom', String(t.zoom));
   }
 
+  // ---------- Seamless Ping-Pong (Forward <-> Reverse) Video & GIF Engine ----------
+  function stopPingPongVideo(videoEl) {
+    const st = videoEl && videoEl._ppVideo;
+    if (!st) return;
+    st.active = false;
+    st.paused = true;
+    st.seeking = false;
+    st.dir = 1;
+    if (st.rafId) {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = null;
+    }
+  }
+
+  function startReverseVideoLoop(videoEl) {
+    const st = videoEl && videoEl._ppVideo;
+    if (!st || st.rafId) return;
+    st.lastTs = performance.now();
+    const step = (now) => {
+      if (
+        !st.active ||
+        st.paused ||
+        st.dir !== -1 ||
+        !videoEl.isConnected ||
+        videoEl.hidden ||
+        document.hidden ||
+        !videoEl.currentSrc
+      ) {
+        st.rafId = null;
+        return;
+      }
+      if (!st.seeking && now - st.lastTs >= 32) {
+        const dt = Math.min(0.065, Math.max(0.028, (now - st.lastTs) / 1000));
+        const cur = Number(videoEl.currentTime || 0);
+        const nextT = cur - dt;
+        if (nextT <= 0.04) {
+          st.dir = 1;
+          st.rafId = null;
+          try {
+            videoEl.currentTime = 0;
+            videoEl.play?.().catch(() => {});
+          } catch {}
+          return;
+        }
+        st.lastTs = now;
+        st.seeking = true;
+        try {
+          videoEl.currentTime = nextT;
+        } catch {
+          st.seeking = false;
+        }
+      }
+      st.rafId = requestAnimationFrame(step);
+    };
+    st.rafId = requestAnimationFrame(step);
+  }
+
+  function enforceSilentGifVideo(videoEl, enabled = true) {
+    if (!videoEl) return;
+    videoEl._silentGifLock = Boolean(enabled);
+    if (!videoEl.dataset.silentLockBound) {
+      videoEl.dataset.silentLockBound = '1';
+      videoEl.addEventListener('volumechange', () => {
+        if (!videoEl._silentGifLock) return;
+        if (!videoEl.muted || videoEl.volume !== 0) {
+          videoEl.muted = true;
+          videoEl.defaultMuted = true;
+          try {
+            videoEl.volume = 0;
+          } catch {}
+        }
+      });
+    }
+    if (enabled) {
+      videoEl.muted = true;
+      videoEl.defaultMuted = true;
+      try {
+        videoEl.volume = 0;
+      } catch {}
+      videoEl.controls = false;
+      videoEl.disablePictureInPicture = true;
+      videoEl.setAttribute('muted', '');
+      videoEl.removeAttribute('controls');
+    } else {
+      videoEl.controls = true;
+      videoEl.muted = false;
+      videoEl.defaultMuted = false;
+      try {
+        videoEl.volume = 1;
+      } catch {}
+      videoEl.removeAttribute('muted');
+      videoEl.setAttribute('controls', '');
+    }
+  }
+
+  function bindPingPongVideo(videoEl) {
+    if (!videoEl) return;
+    videoEl.loop = false;
+    enforceSilentGifVideo(videoEl, true);
+    if (!videoEl._ppVideo) {
+      videoEl._ppVideo = { dir: 1, rafId: null, lastTs: 0, seeking: false, active: true, paused: false };
+    }
+    const st = videoEl._ppVideo;
+    st.dir = 1;
+    st.seeking = false;
+    st.active = true;
+    st.paused = false;
+
+    if (!videoEl.dataset.ppBound) {
+      videoEl.dataset.ppBound = '1';
+      videoEl.addEventListener('seeked', () => {
+        if (videoEl._ppVideo) videoEl._ppVideo.seeking = false;
+      });
+      const triggerReverse = () => {
+        const s = videoEl._ppVideo;
+        if (!s || !s.active || s.paused || s.dir !== 1) return;
+        const dur = Number(videoEl.duration);
+        if (!Number.isFinite(dur) || dur <= 0.15) return;
+        if (videoEl.currentTime >= dur - 0.045 || videoEl.ended) {
+          s.dir = -1;
+          s.seeking = false;
+          try {
+            videoEl.pause();
+          } catch {}
+          startReverseVideoLoop(videoEl);
+        }
+      };
+      videoEl.addEventListener('timeupdate', triggerReverse);
+      videoEl.addEventListener('ended', triggerReverse);
+    }
+  }
+
+  function pausePingPongVideo(videoEl) {
+    if (!videoEl) return;
+    const st = videoEl._ppVideo;
+    if (st) {
+      st.paused = true;
+      st.seeking = false;
+      if (st.rafId) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = null;
+      }
+    }
+    try {
+      videoEl.pause();
+    } catch {}
+  }
+
+  function resumePingPongVideo(videoEl) {
+    if (!videoEl || videoEl.hidden || !videoEl.src) return;
+    const st = videoEl._ppVideo;
+    if (!st) {
+      bindPingPongVideo(videoEl);
+      videoEl.play?.().catch(() => {});
+      return;
+    }
+    st.active = true;
+    st.paused = false;
+    if (st.dir === -1) {
+      startReverseVideoLoop(videoEl);
+    } else {
+      videoEl.play?.().catch(() => {});
+    }
+  }
+
+  function unmountPingPongGif(canvasEl) {
+    if (!canvasEl) return;
+    const st = canvasEl._ppGif;
+    if (st) {
+      st.destroyed = true;
+      st.paused = true;
+      if (st.rafId) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = null;
+      }
+      try {
+        st.ctrl?.abort();
+      } catch {}
+      try {
+        st.decoder?.close();
+      } catch {}
+      if (Array.isArray(st.frames)) {
+        for (let i = 0; i < st.frames.length; i++) {
+          try {
+            st.frames[i]?.close?.();
+          } catch {}
+        }
+        st.frames = [];
+      }
+      if (st.imgEl && st.imgEl.isConnected) {
+        st.imgEl.hidden = false;
+      }
+      canvasEl._ppGif = null;
+    }
+    canvasEl.hidden = true;
+  }
+
+  function pausePingPongGif(canvasEl) {
+    const st = canvasEl && canvasEl._ppGif;
+    if (!st) return;
+    st.paused = true;
+    if (st.rafId) {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = null;
+    }
+  }
+
+  function resumePingPongGif(canvasEl) {
+    const st = canvasEl && canvasEl._ppGif;
+    if (!st || st.destroyed || st.frames.length === 0) return;
+    if (!st.paused && st.rafId) return;
+    st.paused = false;
+    st.lastFrameAt = performance.now();
+    if (!st.rafId && st.startAnimLoop) st.startAnimLoop();
+  }
+
+  function mountPingPongGif(imgEl, canvasEl, src, opts = {}) {
+    if (!imgEl || !canvasEl || !src || typeof ImageDecoder !== 'function' || !isGifImageSrc(src)) {
+      if (canvasEl) unmountPingPongGif(canvasEl);
+      return;
+    }
+    if (canvasEl._ppGif && canvasEl._ppGif.src === src && !canvasEl._ppGif.destroyed) {
+      resumePingPongGif(canvasEl);
+      return;
+    }
+    unmountPingPongGif(canvasEl);
+
+    const st = {
+      src,
+      imgEl,
+      canvasEl,
+      ctrl: typeof AbortController !== 'undefined' ? new AbortController() : null,
+      decoder: null,
+      frames: [],
+      durations: [],
+      total: 0,
+      idx: 0,
+      dir: 1,
+      rafId: null,
+      lastFrameAt: 0,
+      paused: false,
+      destroyed: false,
+      cw: 0,
+      ch: 0,
+      maxDim: opts.maxDim || 560,
+      maxFrames: opts.maxFrames || 100,
+      maxMemBytes: opts.maxMemBytes || 36 * 1024 * 1024,
+      startAnimLoop: null,
+    };
+    canvasEl._ppGif = st;
+
+    const ctx = canvasEl.getContext('2d', { alpha: true });
+    if (!ctx) {
+      unmountPingPongGif(canvasEl);
+      return;
+    }
+
+    const startAnimLoop = () => {
+      if (st.rafId || st.destroyed || st.paused || document.hidden) return;
+      st.lastFrameAt = performance.now();
+      const tick = (now) => {
+        if (st.destroyed || st.paused || document.hidden || !canvasEl.isConnected) {
+          st.rafId = null;
+          return;
+        }
+        const dur = st.durations[st.idx] || 80;
+        if (now - st.lastFrameAt >= dur) {
+          st.lastFrameAt = now;
+          let nextIdx = st.idx + st.dir;
+          if (st.dir === 1) {
+            if (nextIdx >= st.total) {
+              st.dir = -1;
+              nextIdx = Math.max(0, st.total - 2);
+            }
+          } else if (nextIdx < 0) {
+            st.dir = 1;
+            nextIdx = Math.min(st.total - 1, 1);
+          }
+          if (st.frames[nextIdx]) {
+            st.idx = nextIdx;
+            try {
+              ctx.clearRect(0, 0, st.cw, st.ch);
+              ctx.drawImage(st.frames[st.idx], 0, 0, st.cw, st.ch);
+            } catch {}
+          }
+        }
+        st.rafId = requestAnimationFrame(tick);
+      };
+      st.rafId = requestAnimationFrame(tick);
+    };
+    st.startAnimLoop = startAnimLoop;
+
+    (async () => {
+      try {
+        const resp = await fetch(src, st.ctrl ? { signal: st.ctrl.signal } : undefined);
+        if (!resp.ok || st.destroyed) return;
+        const buf = await resp.arrayBuffer();
+        if (st.destroyed) return;
+        const dec = new ImageDecoder({ data: buf, type: 'image/gif' });
+        st.decoder = dec;
+        await dec.tracks.ready;
+        if (st.destroyed) return;
+        const total = Number(dec.tracks.selectedTrack?.frameCount || 0);
+        if (total <= 2 || total > st.maxFrames) {
+          dec.close();
+          st.decoder = null;
+          if (canvasEl._ppGif === st) unmountPingPongGif(canvasEl);
+          return;
+        }
+        st.total = total;
+
+        const r0 = await dec.decode({ frameIndex: 0 });
+        if (st.destroyed) {
+          r0.image.close();
+          return;
+        }
+        const dw = r0.image.displayWidth || r0.image.codedWidth || 1;
+        const dh = r0.image.displayHeight || r0.image.codedHeight || 1;
+        const scale = Math.min(1, st.maxDim / Math.max(dw, dh));
+        const cw = Math.max(1, Math.round(dw * scale));
+        const ch = Math.max(1, Math.round(dh * scale));
+        if (cw * ch * 4 * total > st.maxMemBytes) {
+          r0.image.close();
+          dec.close();
+          st.decoder = null;
+          if (canvasEl._ppGif === st) unmountPingPongGif(canvasEl);
+          return;
+        }
+        st.cw = cw;
+        st.ch = ch;
+        const bmp0 = await createImageBitmap(r0.image, {
+          resizeWidth: cw,
+          resizeHeight: ch,
+          resizeQuality: 'medium',
+        });
+        const dur0 = Math.max(30, Math.min(500, Math.round((r0.image.duration || 80000) / 1000)));
+        r0.image.close();
+        if (st.destroyed) {
+          bmp0.close();
+          return;
+        }
+        st.frames[0] = bmp0;
+        st.durations[0] = dur0;
+        canvasEl.width = cw;
+        canvasEl.height = ch;
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(bmp0, 0, 0, cw, ch);
+        canvasEl.hidden = false;
+        imgEl.hidden = true;
+        if (!st.paused && !document.hidden) startAnimLoop();
+
+        for (let i = 1; i < total; i++) {
+          if (st.destroyed) break;
+          const ri = await dec.decode({ frameIndex: i });
+          if (st.destroyed) {
+            ri.image.close();
+            break;
+          }
+          const durI = Math.max(30, Math.min(500, Math.round((ri.image.duration || 80000) / 1000)));
+          const bmpI = await createImageBitmap(ri.image, {
+            resizeWidth: cw,
+            resizeHeight: ch,
+            resizeQuality: 'medium',
+          });
+          ri.image.close();
+          if (st.destroyed) {
+            bmpI.close();
+            break;
+          }
+          st.frames[i] = bmpI;
+          st.durations[i] = durI;
+          if (i % 4 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+        try {
+          dec.close();
+        } catch {}
+        st.decoder = null;
+      } catch {
+        if (canvasEl._ppGif === st) unmountPingPongGif(canvasEl);
+      }
+    })();
+  }
+
+  function destroyPingPongMediaIn(container) {
+    if (!container) return;
+    container.querySelectorAll('.card-cover-gif-canvas').forEach((cv) => unmountPingPongGif(cv));
+    container.querySelectorAll('.card-cover-video').forEach((vid) => stopPingPongVideo(vid));
+  }
+
   const TAG_CATALOG = [
     {
       id: 'gameplay',
@@ -2898,7 +3289,7 @@
       // Ignore
     }
     document.documentElement.setAttribute('data-theme', state.theme);
-    document.body.classList.toggle('ayaka-cursor-enabled', Boolean(state.appearance.ayakaCursor));
+    syncAyakaCursorPack();
   }
 
   function savePrefs() {
@@ -2952,7 +3343,9 @@
     const ap = state.appearance;
     const layer = $('appBgLayer');
     const bgImg = $('appBgImage');
-    let safeBg = sanitizeUrl(ap.bgImage, true);
+    const bgCanvas = $('appBgCanvas');
+    const bgVideo = $('appBgVideo');
+    let safeBg = sanitizeCoverMediaUrl(ap.bgImage);
     const isOversizedGifBg = Boolean(
       safeBg && /^data:image\/gif\b/i.test(safeBg) && safeBg.length > 33000000
     );
@@ -2967,48 +3360,112 @@
         }, 400);
       }
     }
-    const isGifBg = isGifImageSrc(safeBg);
+    const isVideoBg = isVideoCoverSrc(safeBg);
+    const isGifBg = !isVideoBg && isGifImageSrc(safeBg);
+    const isAnimatedBg = isVideoBg || isGifBg;
     const blurPx = clampNumber(ap.bgBlur, 0, 18, 2);
 
     if (layer && bgImg) {
       if (safeBg) {
-        if (bgImg.dataset.rawBgKey !== safeBg) {
-          bgImg.src = safeBg;
-          bgImg.dataset.rawBgKey = safeBg;
-        }
         layer.style.setProperty('--app-bg-opacity', String(clampNumber(ap.bgOpacity, 15, 100, 55) / 100));
         layer.style.setProperty('--app-bg-blur', `${blurPx}px`);
         layer.style.setProperty('--app-bg-y', `${clampNumber(ap.bgPosY, 0, 100, 50)}%`);
-        bgImg.classList.toggle('no-blur', blurPx === 0);
-        bgImg.classList.toggle('is-gif-bg-img', isGifBg);
         layer.hidden = false;
         document.body.classList.add('has-custom-bg');
         document.body.classList.toggle('bg-glass-enabled', Boolean(ap.bgGlass));
-        document.body.classList.toggle('has-gif-bg', isGifBg);
+        document.body.classList.toggle('has-gif-bg', isAnimatedBg);
+
+        if (isVideoBg && bgVideo) {
+          if (bgCanvas) unmountPingPongGif(bgCanvas);
+          bgImg.removeAttribute('src');
+          delete bgImg.dataset.rawBgKey;
+          bgImg.classList.remove('no-blur', 'is-gif-bg-img');
+          bgImg.hidden = true;
+          if (bgVideo.dataset.rawBgKey !== safeBg) {
+            bgVideo.src = safeBg;
+            bgVideo.dataset.rawBgKey = safeBg;
+          }
+          bgVideo.classList.toggle('no-blur', blurPx === 0);
+          bgVideo.hidden = false;
+          bindPingPongVideo(bgVideo);
+          bgVideo.play?.().catch(() => {});
+        } else {
+          if (bgVideo) {
+            clearVideoEl(bgVideo);
+            delete bgVideo.dataset.rawBgKey;
+          }
+          if (bgImg.dataset.rawBgKey !== safeBg) {
+            bgImg.src = safeBg;
+            bgImg.dataset.rawBgKey = safeBg;
+          }
+          bgImg.classList.toggle('no-blur', blurPx === 0);
+          bgImg.classList.toggle('is-gif-bg-img', isGifBg);
+          bgImg.hidden = false;
+          if (bgCanvas) {
+            bgCanvas.classList.toggle('no-blur', blurPx === 0);
+            if (isGifBg) {
+              mountPingPongGif(bgImg, bgCanvas, safeBg, {
+                maxDim: 1280,
+                maxFrames: 140,
+                maxMemBytes: 90 * 1024 * 1024,
+              });
+            } else {
+              unmountPingPongGif(bgCanvas);
+            }
+          }
+        }
       } else {
+        if (bgCanvas) unmountPingPongGif(bgCanvas);
+        if (bgVideo) {
+          clearVideoEl(bgVideo);
+          delete bgVideo.dataset.rawBgKey;
+        }
         bgImg.removeAttribute('src');
         delete bgImg.dataset.rawBgKey;
         bgImg.classList.remove('no-blur', 'is-gif-bg-img');
+        bgImg.hidden = false;
         layer.hidden = true;
         document.body.classList.remove('has-custom-bg', 'bg-glass-enabled', 'has-gif-bg');
       }
     }
 
     const previewImg = $('bgPreviewImg');
+    const previewVideo = $('bgPreviewVideo');
     const ph = $('bgDropzonePlaceholder');
     const actions = $('bgOverlayActions');
     const bgModalOpen = Boolean($('bgSettingsModalBackdrop') && !$('bgSettingsModalBackdrop').hidden);
-    const hasSavedBg = Boolean(sanitizeUrl(ap.bgImage, true));
+    const hasSavedBg = Boolean(sanitizeCoverMediaUrl(ap.bgImage));
     if (previewImg && ph && actions) {
       if (safeBg && bgModalOpen) {
-        if (previewImg.dataset.rawBgKey !== safeBg) {
-          previewImg.src = safeBg;
-          previewImg.dataset.rawBgKey = safeBg;
+        if (isVideoBg && previewVideo) {
+          previewImg.removeAttribute('src');
+          delete previewImg.dataset.rawBgKey;
+          previewImg.hidden = true;
+          if (previewVideo.dataset.rawBgKey !== safeBg) {
+            previewVideo.src = safeBg;
+            previewVideo.dataset.rawBgKey = safeBg;
+          }
+          previewVideo.hidden = false;
+          bindPingPongVideo(previewVideo);
+          previewVideo.play?.().catch(() => {});
+        } else {
+          if (previewVideo) {
+            clearVideoEl(previewVideo);
+            delete previewVideo.dataset.rawBgKey;
+          }
+          if (previewImg.dataset.rawBgKey !== safeBg) {
+            previewImg.src = safeBg;
+            previewImg.dataset.rawBgKey = safeBg;
+          }
+          previewImg.hidden = false;
         }
-        previewImg.hidden = false;
         ph.hidden = true;
         actions.hidden = false;
       } else {
+        if (previewVideo) {
+          clearVideoEl(previewVideo);
+          delete previewVideo.dataset.rawBgKey;
+        }
         previewImg.removeAttribute('src');
         delete previewImg.dataset.rawBgKey;
         previewImg.hidden = true;
@@ -3026,14 +3483,94 @@
     if ($('bgGlassToggle')) $('bgGlassToggle').checked = Boolean(ap.bgGlass);
     if ($('sakuraFxToggle')) $('sakuraFxToggle').checked = Boolean(ap.sakuraEnabled);
     if ($('ayakaCursorToggle')) $('ayakaCursorToggle').checked = Boolean(ap.ayakaCursor);
-    document.body.classList.toggle('ayaka-cursor-enabled', Boolean(ap.ayakaCursor));
+    syncAyakaCursorPack();
+  }
+
+  const AYAKA_CURSOR_ROLES = [
+    ['pointer', '--ayaka-cur-pointer', 'auto'],
+    ['link', '--ayaka-cur-link', 'pointer'],
+    ['text', '--ayaka-cur-text', 'text'],
+    ['alt', '--ayaka-cur-alt', 'zoom-in'],
+    ['unavailable', '--ayaka-cur-unavailable', 'not-allowed'],
+    ['busy', '--ayaka-cur-busy', 'wait'],
+    ['work', '--ayaka-cur-work', 'progress'],
+    ['move', '--ayaka-cur-move', 'move'],
+    ['cross', '--ayaka-cur-cross', 'crosshair'],
+    ['help', '--ayaka-cur-help', 'help'],
+    ['horz', '--ayaka-cur-horz', 'ew-resize'],
+    ['vert', '--ayaka-cur-vert', 'ns-resize'],
+    ['dgn1', '--ayaka-cur-dgn1', 'nwse-resize'],
+    ['dgn2', '--ayaka-cur-dgn2', 'nesw-resize'],
+    ['hand', '--ayaka-cur-hand', 'copy'],
+  ];
+  let ayakaCursorTimer = null;
+  let ayakaCursorPreloaded = false;
+  let ayakaCursorStep = 0;
+  const ayakaCursorLastIdx = {};
+
+  function applyAyakaCursorFrame(step) {
+    const pack = window.AYAKA_CURSORS;
+    if (!pack) return;
+    const rootStyle = document.documentElement.style;
+    for (let i = 0; i < AYAKA_CURSOR_ROLES.length; i++) {
+      const [key, cssVar, fallback] = AYAKA_CURSOR_ROLES[i];
+      const entry = pack[key];
+      if (!entry || !Array.isArray(entry.frames) || entry.frames.length === 0) continue;
+      const seq = Array.isArray(entry.seq) && entry.seq.length > 0 ? entry.seq : [0];
+      const idx = seq[step % seq.length] || 0;
+      if (ayakaCursorLastIdx[key] === idx) continue;
+      ayakaCursorLastIdx[key] = idx;
+      const src = entry.frames[idx] || entry.frames[0];
+      const hx = entry.hot ? entry.hot[0] : 1;
+      const hy = entry.hot ? entry.hot[1] : 1;
+      rootStyle.setProperty(cssVar, `url("${src}") ${hx} ${hy}, ${fallback}`);
+    }
+  }
+
+  function syncAyakaCursorPack() {
+    const wantCursor = Boolean(state.appearance.ayakaCursor);
+    document.body.classList.toggle('ayaka-cursor-enabled', wantCursor);
+    const active = wantCursor && !isTouchCoarseDevice() && Boolean(window.AYAKA_CURSORS);
+    if (!active || document.hidden) {
+      if (ayakaCursorTimer) {
+        clearInterval(ayakaCursorTimer);
+        ayakaCursorTimer = null;
+      }
+      if (!wantCursor) {
+        const rootStyle = document.documentElement.style;
+        for (let i = 0; i < AYAKA_CURSOR_ROLES.length; i++) {
+          rootStyle.removeProperty(AYAKA_CURSOR_ROLES[i][1]);
+          delete ayakaCursorLastIdx[AYAKA_CURSOR_ROLES[i][0]];
+        }
+      }
+      return;
+    }
+    if (!ayakaCursorPreloaded) {
+      ayakaCursorPreloaded = true;
+      const pack = window.AYAKA_CURSORS;
+      Object.keys(pack).forEach((k) => {
+        (pack[k]?.frames || []).forEach((src) => {
+          const im = new Image();
+          im.src = src;
+        });
+      });
+    }
+    applyAyakaCursorFrame(ayakaCursorStep);
+    if (!ayakaCursorTimer) {
+      const intervalMs = Math.max(60, Number(window.AYAKA_CURSORS?.pointer?.ms) || 100);
+      ayakaCursorTimer = setInterval(() => {
+        if (document.hidden || !state.appearance.ayakaCursor || isTouchCoarseDevice()) return;
+        ayakaCursorStep = (ayakaCursorStep + 1) % 16;
+        applyAyakaCursorFrame(ayakaCursorStep);
+      }, intervalMs);
+    }
   }
 
   async function saveAppAppearance() {
     savePrefs();
     if (!isAdminMode()) return;
     await storage.putSetting('appearance', {
-      bgImage: sanitizeUrl(state.appearance.bgImage, true),
+      bgImage: sanitizeCoverMediaUrl(state.appearance.bgImage),
       bgOpacity: state.appearance.bgOpacity,
       bgBlur: state.appearance.bgBlur,
       bgPosY: state.appearance.bgPosY,
@@ -3048,7 +3585,7 @@
       const saved = await storage.getSetting('appearance');
       if (saved && typeof saved === 'object') {
         state.appearance = {
-          bgImage: sanitizeUrl(saved.bgImage || '', true),
+          bgImage: sanitizeCoverMediaUrl(saved.bgImage || ''),
           bgOpacity: clampNumber(saved.bgOpacity, 15, 100, 55),
           bgBlur: clampNumber(saved.bgBlur, 0, 18, 2),
           bgPosY: clampNumber(saved.bgPosY, 0, 100, 50),
@@ -4107,8 +4644,10 @@
     const coverStyle = coverTransformStyleVars(game.coverTransform);
     const coverHtml = renderCoverSrc
       ? isVideoCover
-        ? `<video class="card-cover-video" autoplay muted loop playsinline preload="metadata" style="${coverStyle}"></video>`
-        : `<img class="card-cover-img${isGifCover ? ' is-gif-cover' : ''}" alt="${escapeHtml(game.title)}" loading="lazy" decoding="async" style="${coverStyle}" />`
+        ? `<video class="card-cover-video" autoplay muted playsinline preload="metadata" style="${coverStyle}"></video>`
+        : isGifCover
+          ? `<img class="card-cover-img is-gif-cover" alt="${escapeHtml(game.title)}" loading="lazy" decoding="async" style="${coverStyle}" /><canvas class="card-cover-gif-canvas" style="${coverStyle}" hidden></canvas>`
+          : `<img class="card-cover-img" alt="${escapeHtml(game.title)}" loading="lazy" decoding="async" style="${coverStyle}" />`
       : `<div class="card-cover-placeholder" style="background: ${hashGradient(game.title)}">
            <span class="placeholder-initials">${escapeHtml(getInitials(game.title))}</span>
            <span>${escapeHtml(game.platform || 'Game')}</span>
@@ -4257,36 +4796,83 @@
   }
 
   let cardVideoObserver = null;
+  let cardGifObserver = null;
 
   function observeCardVideos(container) {
     if (cardVideoObserver) {
       cardVideoObserver.disconnect();
     }
+    if (cardGifObserver) {
+      cardGifObserver.disconnect();
+    }
     const videos = container ? Array.from(container.querySelectorAll('.card-cover-video')) : [];
-    if (videos.length === 0) return;
+    const gifImgs = container ? Array.from(container.querySelectorAll('.card-cover-img.is-gif-cover')) : [];
 
-    if (typeof IntersectionObserver === 'undefined') {
-      videos.forEach((v) => v.play?.().catch(() => {}));
-      return;
+    if (videos.length > 0) {
+      if (typeof IntersectionObserver === 'undefined') {
+        videos.forEach((v) => {
+          bindPingPongVideo(v);
+          v.play?.().catch(() => {});
+        });
+      } else {
+        cardVideoObserver = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              const vid = entry.target;
+              if (entry.isIntersecting) {
+                resumePingPongVideo(vid);
+              } else {
+                pausePingPongVideo(vid);
+              }
+            });
+          },
+          { threshold: 0.1 }
+        );
+        videos.forEach((v) => {
+          bindPingPongVideo(v);
+          cardVideoObserver.observe(v);
+        });
+      }
     }
 
-    cardVideoObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          const vid = entry.target;
-          if (entry.isIntersecting) {
-            vid.play?.().catch(() => {});
-          } else {
-            try {
-              vid.pause();
-            } catch {}
-          }
+    if (gifImgs.length > 0 && typeof ImageDecoder === 'function') {
+      const triggerGifForWrap = (imgEl) => {
+        const wrap = imgEl.closest('.card-cover-wrap');
+        const canvas = wrap?.querySelector('.card-cover-gif-canvas');
+        const rawSrc = imgEl.getAttribute('src') || '';
+        if (!canvas || !rawSrc) return;
+        mountPingPongGif(imgEl, canvas, rawSrc, {
+          maxDim: 520,
+          maxFrames: 100,
+          maxMemBytes: 32 * 1024 * 1024,
         });
-      },
-      { threshold: 0.1 }
-    );
+      };
 
-    videos.forEach((v) => cardVideoObserver.observe(v));
+      if (typeof IntersectionObserver === 'undefined') {
+        gifImgs.forEach(triggerGifForWrap);
+      } else {
+        cardGifObserver = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              const wrap = entry.target;
+              const imgEl = wrap.querySelector('.card-cover-img.is-gif-cover');
+              const canvas = wrap.querySelector('.card-cover-gif-canvas');
+              if (!imgEl || !canvas) return;
+              if (entry.isIntersecting) {
+                triggerGifForWrap(imgEl);
+              } else {
+                pausePingPongGif(canvas);
+              }
+            });
+          },
+          { threshold: 0.05 }
+        );
+        gifImgs.forEach((imgEl) => {
+          const wrap = imgEl.closest('.card-cover-wrap');
+          if (wrap) cardGifObserver.observe(wrap);
+        });
+      }
+    }
   }
 
   let lastFilteredGamesList = null;
@@ -4340,6 +4926,7 @@
     });
 
     if (list.length === 0) {
+      destroyPingPongMediaIn(container);
       container.innerHTML = '';
       if ($('gamesPaginationTop')) $('gamesPaginationTop').hidden = true;
       if ($('gamesPagination')) $('gamesPagination').hidden = true;
@@ -4472,6 +5059,7 @@
       renderGamesPagination(totalItems, state.pagination.page, totalPages, 'game');
     }
 
+    destroyPingPongMediaIn(container);
     container.innerHTML = '';
     container.appendChild(fragment);
     observeCardVideos(container);
@@ -4596,6 +5184,7 @@
 
   function clearVideoEl(videoEl) {
     if (!videoEl) return;
+    stopPingPongVideo(videoEl);
     try {
       videoEl.pause();
       videoEl.removeAttribute('src');
@@ -4626,8 +5215,9 @@
       if (video.dataset.rawCoverKey !== safe) {
         video.src = resolveRenderableImageSrc(safe);
         video.dataset.rawCoverKey = safe;
-        video.play?.().catch(() => {});
       }
+      bindPingPongVideo(video);
+      video.play?.().catch(() => {});
       applyCoverTransformToEl(video, state.formCoverTransform);
       video.hidden = false;
       if (dragHint) dragHint.hidden = false;
@@ -6446,8 +7036,10 @@
     const isVideoCover = isVideoCoverSrc(safeCover);
     const renderCoverSrc = safeCover ? resolveRenderableImageSrc(safeCover) : '';
     const heroImg = $('detailHeroImg');
+    const heroCanvas = $('detailHeroCanvas');
     const heroVideo = $('detailHeroVideo');
     const hero = $('detailHero');
+    if (heroCanvas) unmountPingPongGif(heroCanvas);
     const openHeroLightbox = () => {
       const items = [
         {
@@ -6472,26 +7064,43 @@
       heroImg.classList.remove('is-gif-cover');
       heroImg.hidden = true;
       heroImg.onclick = null;
+      if (heroCanvas) heroCanvas.onclick = null;
       heroVideo.src = renderCoverSrc;
       applyCoverTransformToEl(heroVideo, game.coverTransform);
       heroVideo.hidden = false;
+      bindPingPongVideo(heroVideo);
       heroVideo.play?.().catch(() => {});
       hero.style.background = '';
-      heroVideo.style.cursor = 'zoom-in';
+      heroVideo.style.cursor = '';
       heroVideo.onclick = openHeroLightbox;
     } else if (renderCoverSrc) {
       clearVideoEl(heroVideo);
       heroVideo && (heroVideo.onclick = null);
+      const isGifHero = isGifImageSrc(safeCover);
       heroImg.src = renderCoverSrc;
-      heroImg.classList.toggle('is-gif-cover', isGifImageSrc(safeCover));
+      heroImg.classList.toggle('is-gif-cover', isGifHero);
       applyCoverTransformToEl(heroImg, game.coverTransform);
       heroImg.hidden = false;
       hero.style.background = '';
-      heroImg.style.cursor = 'zoom-in';
+      heroImg.style.cursor = '';
       heroImg.onclick = openHeroLightbox;
+      if (heroCanvas) {
+        if (isGifHero) {
+          applyCoverTransformToEl(heroCanvas, game.coverTransform);
+          heroCanvas.onclick = openHeroLightbox;
+          mountPingPongGif(heroImg, heroCanvas, renderCoverSrc, {
+            maxDim: 960,
+            maxFrames: 140,
+            maxMemBytes: 75 * 1024 * 1024,
+          });
+        } else {
+          heroCanvas.onclick = null;
+        }
+      }
     } else {
       clearVideoEl(heroVideo);
       heroVideo && (heroVideo.onclick = null);
+      if (heroCanvas) heroCanvas.onclick = null;
       heroImg.hidden = true;
       hero.style.background = hashGradient(game.title);
       heroImg.onclick = null;
@@ -6820,6 +7429,11 @@
 
   function closeDetailModal() {
     $('detailModalBackdrop').hidden = true;
+    const heroCanvas = $('detailHeroCanvas');
+    if (heroCanvas) {
+      heroCanvas.onclick = null;
+      unmountPingPongGif(heroCanvas);
+    }
     const heroImg = $('detailHeroImg');
     if (heroImg) {
       heroImg.removeAttribute('src');
@@ -6914,8 +7528,16 @@
     if (isCurrentVideo && videoEl) {
       imgEl.hidden = true;
       imgEl.removeAttribute('src');
+      const treatAsGif = Boolean(current.isGifLikeVideo || current.subCaption === 'Video bìa chính');
       videoEl.src = current.src;
       videoEl.hidden = false;
+      if (treatAsGif) {
+        bindPingPongVideo(videoEl);
+      } else {
+        stopPingPongVideo(videoEl);
+        videoEl.loop = true;
+        enforceSilentGifVideo(videoEl, false);
+      }
       videoEl.play?.().catch(() => {});
       $('lightboxDownloadBtn').textContent = '⬇ Tải video';
     } else {
@@ -7839,8 +8461,10 @@
         thumb.className = 'hover-popover-thumb';
         thumb.title = imgItem.caption;
         thumb.innerHTML = isVid
-          ? `<video src="${escapeHtml(imgItem.src)}" muted autoplay loop playsinline preload="metadata"></video>`
+          ? `<video src="${escapeHtml(imgItem.src)}" muted autoplay playsinline disablePictureInPicture preload="metadata"></video>`
           : `<img src="${escapeHtml(imgItem.src)}" alt="${escapeHtml(imgItem.caption)}" loading="eager" decoding="async" />`;
+        const thumbVid = isVid ? thumb.querySelector('video') : null;
+        if (thumbVid) bindPingPongVideo(thumbVid);
         thumb.addEventListener('click', (e) => {
           e.stopPropagation();
           hideGameHoverPopover();
@@ -9489,6 +10113,7 @@
         panImg.hidden = true;
         panVideo.src = resolveRenderableImageSrc(safe);
         panVideo.hidden = false;
+        bindPingPongVideo(panVideo);
         panVideo.play?.().catch(() => {});
       } else {
         clearVideoEl(panVideo);
@@ -9868,16 +10493,19 @@
         if (isModalOpen('bgSettingsModalBackdrop')) {
           e.preventDefault();
           try {
-            const dataUrl = await fileToOptimizedDataUrl(file, 1920, 0.88);
+            const dataUrl = isVideoFile(file)
+              ? await fileToCoverMediaDataUrl(file)
+              : await fileToOptimizedDataUrl(file, 1920, 0.88);
             state.appearance.bgImage = dataUrl;
-            const autoNoBlurGif = isGifImageSrc(dataUrl) && state.appearance.bgBlur > 0;
-            if (autoNoBlurGif) state.appearance.bgBlur = 0;
+            const isAnim = isGifImageSrc(dataUrl) || isVideoCoverSrc(dataUrl);
+            const autoNoBlurAnim = isAnim && state.appearance.bgBlur > 0;
+            if (autoNoBlurAnim) state.appearance.bgBlur = 0;
             if ($('bgUrlInput')) $('bgUrlInput').value = '';
             applyAppAppearance();
             await saveAppAppearance();
             showToast(
-              autoNoBlurGif
-                ? 'Đã dán hình nền GIF động (tự tắt blur 0px để chạy mượt)!'
+              autoNoBlurAnim
+                ? 'Đã dán hình/video nền động (tự tắt blur 0px & phát xuôi-ngược liền mạch)!'
                 : 'Đã dán hình nền từ clipboard!',
               'success'
             );
@@ -10941,15 +11569,15 @@
     async function applyNewCustomBgImage(newBgSrc, clearUrlInput = false, sourceLabel = 'hình nền') {
       safeBootRecoveryMode = false;
       state.appearance.bgImage = newBgSrc;
-      const isGif = isGifImageSrc(newBgSrc);
-      const autoNoBlurGif = isGif && state.appearance.bgBlur > 0;
-      if (autoNoBlurGif) state.appearance.bgBlur = 0;
+      const isAnim = isGifImageSrc(newBgSrc) || isVideoCoverSrc(newBgSrc);
+      const autoNoBlurAnim = isAnim && state.appearance.bgBlur > 0;
+      if (autoNoBlurAnim) state.appearance.bgBlur = 0;
       if (clearUrlInput && $('bgUrlInput')) $('bgUrlInput').value = '';
       applyAppAppearance();
       await saveAppAppearance();
       showToast(
-        autoNoBlurGif
-          ? `Đã cập nhật ${sourceLabel} GIF động (tắt blur 0px để phát mượt nhất)!`
+        autoNoBlurAnim
+          ? `Đã cập nhật ${sourceLabel} động (tắt blur 0px & phát xuôi-ngược liền mạch)!`
           : `Đã cập nhật ${sourceLabel}!`,
         'success'
       );
@@ -10959,15 +11587,17 @@
       const file = e.target.files?.[0];
       if (!file) return;
       try {
-        const dataUrl = await fileToOptimizedDataUrl(file, 1920, 0.88);
-        await applyNewCustomBgImage(dataUrl, true, 'hình nền');
+        const dataUrl = isVideoFile(file)
+          ? await fileToCoverMediaDataUrl(file)
+          : await fileToOptimizedDataUrl(file, 1920, 0.88);
+        await applyNewCustomBgImage(dataUrl, true, isVideoFile(file) ? 'video nền' : 'hình nền');
       } catch (err) {
         showToast(err.message, 'error');
       }
       e.target.value = '';
     });
 
-    bindMediaDropzone(bgDropzone, { allowVideo: false, multiple: false, maxWidth: 1920, quality: 0.88 }, async (result, extracted) => {
+    bindMediaDropzone(bgDropzone, { allowVideo: true, multiple: false, maxWidth: 1920, quality: 0.88 }, async (result, extracted) => {
       const picked = result.items[0];
       if (!picked) {
         showToast('Không thể tải hình nền từ liên kết này.', 'error');
@@ -10976,17 +11606,17 @@
       const isFromWeb = extracted.files.length === 0;
       const label = isFromWeb
         ? (picked.fetchedLocally ? 'hình nền tải từ web' : 'hình nền từ URL web')
-        : 'hình nền';
+        : (picked.mediaType === 'video' ? 'video nền' : 'hình nền');
       await applyNewCustomBgImage(picked.src, picked.fetchedLocally, label);
     });
 
     $('applyBgUrlBtn')?.addEventListener('click', async () => {
-      const url = sanitizeUrl($('bgUrlInput')?.value || '', true);
+      const url = sanitizeCoverMediaUrl($('bgUrlInput')?.value || '');
       if (!url) {
-        showToast('URL hình nền không hợp lệ.', 'error');
+        showToast('URL hình ảnh / GIF / video nền không hợp lệ.', 'error');
         return;
       }
-      await applyNewCustomBgImage(url, false, 'hình nền từ URL');
+      await applyNewCustomBgImage(url, false, isVideoCoverSrc(url) ? 'video nền từ URL' : 'hình nền từ URL');
     });
 
     $('bgOpacitySlider')?.addEventListener('input', (e) => {
@@ -11218,8 +11848,20 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && sakuraParticles.length > 0) {
-        ensureSakuraLoop();
+      syncAyakaCursorPack();
+      const bgCanvas = $('appBgCanvas');
+      const bgVideo = $('appBgVideo');
+      if (document.hidden) {
+        if (bgCanvas) pausePingPongGif(bgCanvas);
+        if (bgVideo) pausePingPongVideo(bgVideo);
+        document.querySelectorAll('.card-cover-gif-canvas').forEach((cv) => pausePingPongGif(cv));
+        document.querySelectorAll('.card-cover-video').forEach((v) => pausePingPongVideo(v));
+      } else {
+        if (bgCanvas && !bgCanvas.hidden) resumePingPongGif(bgCanvas);
+        if (bgVideo && !bgVideo.hidden) resumePingPongVideo(bgVideo);
+        if ($('detailHeroCanvas') && !$('detailHeroCanvas').hidden) resumePingPongGif($('detailHeroCanvas'));
+        if ($('detailHeroVideo') && !$('detailHeroVideo').hidden) resumePingPongVideo($('detailHeroVideo'));
+        if (sakuraParticles.length > 0) ensureSakuraLoop();
       }
     });
 
