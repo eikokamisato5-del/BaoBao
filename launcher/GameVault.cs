@@ -13,9 +13,9 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("GameVault")]
+[assembly: AssemblyTitle("Kho Nhà Yashiro")]
 [assembly: AssemblyDescription("Kho lưu trữ link game & hình ảnh cá nhân")]
-[assembly: AssemblyProduct("GameVault")]
+[assembly: AssemblyProduct("Kho Nhà Yashiro")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace GameVaultLauncher
@@ -111,8 +111,8 @@ namespace GameVaultLauncher
                 {
                     MessageBox.Show(
                         "Không tìm thấy tệp index.html trong thư mục:\n" + _rootDir +
-                        "\n\nHãy đặt GameVault.exe cùng thư mục với index.html.",
-                        "GameVault",
+                        "\n\nHãy đặt KhoNhaYashiro.exe cùng thư mục với index.html.",
+                        "Kho Nhà Yashiro",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -124,7 +124,7 @@ namespace GameVaultLauncher
                 {
                     MessageBox.Show(
                         "Không thể khởi chạy máy chủ cục bộ trên cổng 41880-41890.",
-                        "GameVault",
+                        "Kho Nhà Yashiro",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -2189,7 +2189,7 @@ namespace GameVaultLauncher
             string customMsg = ExtractJsonStringField(body, "message").Trim();
             if (string.IsNullOrEmpty(customMsg))
             {
-                customMsg = "Update GameVault database (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")";
+                customMsg = "Update Kho Nhà Yashiro database (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")";
             }
             string safeCommitMsg = customMsg.Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
 
@@ -2823,7 +2823,7 @@ namespace GameVaultLauncher
                 Process.Start(new ProcessStartInfo("explorer.exe", _rootDir) { UseShellExecute = true });
             };
 
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Thoát GameVault");
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Thoát Kho Nhà Yashiro");
             exitItem.Click += delegate { Application.Exit(); };
 
             menu.Items.Add(openItem);
@@ -2837,14 +2837,14 @@ namespace GameVaultLauncher
             _trayIcon = new NotifyIcon
             {
                 Icon = exeIcon ?? SystemIcons.Application,
-                Text = "GameVault — Đang chạy tại " + _appUrl,
+                Text = "Kho Nhà Yashiro — Đang chạy tại " + _appUrl,
                 ContextMenuStrip = menu,
                 Visible = true
             };
             _trayIcon.DoubleClick += delegate { OpenBrowser(_appUrl); };
             _trayIcon.ShowBalloonTip(
                 2200,
-                "GameVault đã sẵn sàng",
+                "Kho Nhà Yashiro đã sẵn sàng",
                 "Đang chạy tại " + _appUrl + " (Nhấp đúp biểu tượng ở khay hệ thống để mở lại).",
                 ToolTipIcon.Info
             );
@@ -2858,7 +2858,7 @@ namespace GameVaultLauncher
             }
             catch
             {
-                MessageBox.Show("Không thể mở trình duyệt tự động. Hãy truy cập: " + url, "GameVault");
+                MessageBox.Show("Không thể mở trình duyệt tự động. Hãy truy cập: " + url, "Kho Nhà Yashiro");
             }
         }
     }

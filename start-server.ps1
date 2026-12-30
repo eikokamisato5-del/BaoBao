@@ -7,7 +7,7 @@ $listener = New-Object System.Net.HttpListener
 $prefix = "http://localhost:$Port/"
 $listener.Prefixes.Add($prefix)
 $listener.Start()
-Write-Host "GameVault dang chay tai $prefix (Nhan Ctrl+C de dung)" -ForegroundColor Cyan
+Write-Host "Kho Nha Yashiro dang chay tai $prefix (Nhan Ctrl+C de dung)" -ForegroundColor Cyan
 
 $mimeTypes = @{
   ".html" = "text/html; charset=utf-8"

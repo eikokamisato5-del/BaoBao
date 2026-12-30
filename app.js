@@ -3638,7 +3638,7 @@
       await storage.put(game);
       showToast(`🚀 Đang khởi động "${game.title}"!`, 'success');
     } catch {
-      showToast('Hãy mở web qua GameVault.exe hoặc start-server.ps1 để chạy trực tiếp file .exe.', 'error');
+      showToast('Hãy mở web qua KhoNhaYashiro.exe hoặc start-server.ps1 để chạy trực tiếp file .exe.', 'error');
     }
   }
 
@@ -4248,6 +4248,12 @@
     }
 
     return card;
+  }
+
+  function isTouchCoarseDevice() {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(hover: none) and (pointer: coarse)').matches
+      : false;
   }
 
   let cardVideoObserver = null;
@@ -6944,12 +6950,12 @@
     if ($('lightboxAllGrid')) $('lightboxAllGrid').innerHTML = '';
   }
 
-  function downloadImage(src, filename = 'gamevault-image') {
-    const cleanName = String(filename || 'gamevault-image')
+  function downloadImage(src, filename = 'kho-nha-yashiro-image') {
+    const cleanName = String(filename || 'kho-nha-yashiro-image')
       .replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9 ]/g, '')
       .trim()
       .replace(/\s+/g, '-')
-      .slice(0, 50) || 'gamevault-image';
+      .slice(0, 50) || 'kho-nha-yashiro-image';
 
     if (src.startsWith('data:image/') || src.startsWith('data:video/')) {
       const extMatch = src.match(/^data:(?:image|video)\/([a-zA-Z0-9+-]+);/);
@@ -7436,7 +7442,7 @@
   async function exportJson() {
     await ensureGalleryImagesLoaded();
     const payload = {
-      app: 'GameVault',
+      app: 'Kho Nhà Yashiro',
       version: 2,
       exportedAt: new Date().toISOString(),
       games: state.games,
@@ -7446,7 +7452,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gamevault-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `kho-nha-yashiro-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Đã xuất file sao lưu JSON!', 'success');
@@ -7460,7 +7466,7 @@
       const galleryList = Array.isArray(data?.galleryImages) ? data.galleryImages : [];
       const ownedList = Array.isArray(data?.ownedGames) ? data.ownedGames : [];
       if (!Array.isArray(list)) {
-        showToast('File JSON không đúng định dạng GameVault.', 'error');
+        showToast('File JSON không đúng định dạng Kho Nhà Yashiro.', 'error');
         return;
       }
       let addedGames = 0;
@@ -8295,7 +8301,7 @@
         }, 60);
       } else if (action === 'card-open') {
         stopHoverCoverVideo();
-        if (e.detail >= 2) {
+        if (isTouchCoarseDevice() || e.detail >= 2) {
           clearTimeout(cardOpenClickTimer);
           cardOpenClickTimer = null;
           hideGameHoverPopover();
@@ -8346,8 +8352,9 @@
     let ctxGameId = null;
     let ctxCardEl = null;
 
-    // Hover over game cover image -> auto-play gameplay video if present
+    // Hover over game cover image -> auto-play gameplay video if present (desktop mouse only)
     gamesContainer.addEventListener('mouseover', (e) => {
+      if (isTouchCoarseDevice()) return;
       const coverWrap = e.target.closest('.card-cover-wrap');
       if (!coverWrap) return;
       if (
@@ -8867,7 +8874,7 @@
           showToast('Không thể mở hộp thoại chọn file trên trình duyệt này.', 'info');
         }
       } catch {
-        showToast('Hãy mở qua GameVault.exe hoặc start-server.ps1 để dùng nút Chọn file .exe.', 'info');
+        showToast('Hãy mở qua KhoNhaYashiro.exe hoặc start-server.ps1 để dùng nút Chọn file .exe.', 'info');
       }
     });
     $('gameNotesInput').addEventListener('input', () => scheduleAutoSave(450));
@@ -10551,6 +10558,42 @@
       state.lightboxIndex = (state.lightboxIndex + 1) % state.lightboxItems.length;
       updateLightbox();
     });
+    // Mobile touch swipe navigation inside Lightbox (left/right)
+    let lightboxTouchStart = null;
+    $('lightboxBackdrop')?.addEventListener(
+      'touchstart',
+      (e) => {
+        if (state.lightboxMode !== 'single' || state.lightboxItems.length <= 1) return;
+        const t = e.touches?.[0];
+        if (!t) return;
+        lightboxTouchStart = { x: t.clientX, y: t.clientY };
+      },
+      { passive: true }
+    );
+    $('lightboxBackdrop')?.addEventListener(
+      'touchend',
+      (e) => {
+        if (!lightboxTouchStart || state.lightboxMode !== 'single' || state.lightboxItems.length <= 1) {
+          lightboxTouchStart = null;
+          return;
+        }
+        const t = e.changedTouches?.[0];
+        const start = lightboxTouchStart;
+        lightboxTouchStart = null;
+        if (!t) return;
+        const dx = t.clientX - start.x;
+        const dy = t.clientY - start.y;
+        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          if (dx < 0) {
+            state.lightboxIndex = (state.lightboxIndex + 1) % state.lightboxItems.length;
+          } else {
+            state.lightboxIndex = (state.lightboxIndex - 1 + state.lightboxItems.length) % state.lightboxItems.length;
+          }
+          updateLightbox();
+        }
+      },
+      { passive: true }
+    );
     $('lightboxModeToggleBtn')?.addEventListener('click', () => {
       state.lightboxMode = state.lightboxMode === 'all' ? 'single' : 'all';
       updateLightbox();
@@ -10989,9 +11032,14 @@
     let sakuraLastTime = 0;
 
     let sakuraResizeTimer = null;
+    function getParticleMaxCap() {
+      return isTouchCoarseDevice() || window.innerWidth <= 768 ? 16 : 45;
+    }
+
     function resizeSakuraCanvas() {
       if (!sakuraCanvas || !sakuraCtx) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const maxDpr = isTouchCoarseDevice() || window.innerWidth <= 768 ? 1 : 1.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       sakuraCanvas.width = Math.floor(window.innerWidth * dpr);
       sakuraCanvas.height = Math.floor(window.innerHeight * dpr);
       sakuraCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -11177,7 +11225,7 @@
 
     function spawnSakuraBurst(x, y, count = 3) {
       if (!state.appearance.sakuraEnabled || !sakuraCtx) return;
-      const cap = 45;
+      const cap = getParticleMaxCap();
       const allowed = Math.min(count, Math.max(0, cap - sakuraParticles.length));
       const isUpperHalf = y <= window.innerHeight * 0.5;
       for (let i = 0; i < allowed; i++) {
@@ -11190,7 +11238,7 @@
 
     function spawnSakuraShower(count = 10) {
       if (!state.appearance.sakuraEnabled || !sakuraCtx) return;
-      const cap = 45;
+      const cap = getParticleMaxCap();
       const allowed = Math.min(count, Math.max(0, cap - sakuraParticles.length));
       const halfY = window.innerHeight * 0.5;
       const sakuraCount = Math.ceil(allowed / 2);
@@ -11274,7 +11322,7 @@
     document.addEventListener(
       'pointermove',
       (e) => {
-        if (!state.appearance.ayakaCursor) return;
+        if (!state.appearance.ayakaCursor || e.pointerType === 'touch' || isTouchCoarseDevice()) return;
         const now = performance.now();
         if (!lastTrailPos) {
           lastTrailPos = { x: e.clientX, y: e.clientY };
@@ -12078,7 +12126,7 @@
       const resp = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
       status = await resp.json();
     } catch {
-      showAdminAuthOverlay('blocked', 'Không kết nối được máy chủ GameVault cục bộ.');
+      showAdminAuthOverlay('blocked', 'Không kết nối được máy chủ Kho Nhà Yashiro cục bộ.');
       return new Promise(() => {});
     }
 
@@ -12213,7 +12261,7 @@
           second: '2-digit',
         }).format(new Date());
         const res = await apiJsonPost('/api/git/push', {
-          message: `Update GameVault data (${nowStr})`,
+          message: `Update Kho Nhà Yashiro data (${nowStr})`,
         });
         if (res.nothingToPush) {
           showToast(res.message || 'Không có thay đổi mới cần Git Push.', 'info');

@@ -4,7 +4,7 @@ $launcherDir = $PSScriptRoot
 $rootDir = Split-Path -Parent $launcherDir
 $icoPath = Join-Path $launcherDir "gamevault.ico"
 $csPath  = Join-Path $launcherDir "GameVault.cs"
-$exePath = Join-Path $rootDir "GameVault.exe"
+$exePath = Join-Path $rootDir "KhoNhaYashiro.exe"
 
 Add-Type -AssemblyName System.Drawing
 
@@ -105,7 +105,7 @@ if (-not (Test-Path $csc)) {
   throw "Khong tim thay csc.exe tai $csc"
 }
 
-Write-Host "Compiling GameVault.exe..."
+Write-Host "Compiling KhoNhaYashiro.exe..."
 & $csc /nologo /target:winexe /optimize+ /utf8output `
   "/win32icon:$icoPath" `
   "/out:$exePath" `
