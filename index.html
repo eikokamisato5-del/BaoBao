@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="logo-yashiro.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=20261230f" />
+  <link rel="stylesheet" href="styles.css?v=20261230l" />
 </head>
 <body data-app-mode="viewer">
   <!-- Custom Wallpaper Background Layer -->
@@ -242,6 +242,8 @@
               </div>
             </div>
           </div>
+
+          <button type="button" class="select-control random-game-btn" id="randomGameBtn" title="Chọn ngẫu nhiên 1 game từ danh sách đang lọc hoặc toàn kho">🎲 Random Game</button>
         </div>
       </section>
 
@@ -357,6 +359,79 @@
     </div>
   </div>
 
+  <!-- Random Game Picker Modal (CS2 Case Opening) -->
+  <div class="modal-backdrop" id="randomGameModalBackdrop" hidden>
+    <div class="modal modal-lg random-game-modal" role="dialog" aria-modal="true" aria-labelledby="randomGameModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="randomGameModalTitle">📦 Mở Hòm Random Game (CS2)</h2>
+          <p class="modal-subtitle" id="randomGameSubtitle">Quay hòm ngẫu nhiên chọn tựa game tiếp theo</p>
+        </div>
+        <div class="random-header-tools">
+          <button type="button" class="btn btn-secondary btn-sm random-sound-btn" id="randomSoundToggleBtn" title="Bật / Tắt tiếng quay hòm" aria-pressed="true">🔊 Âm thanh</button>
+          <button type="button" class="btn btn-ghost btn-icon" id="closeRandomGameModalBtn" aria-label="Đóng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body random-modal-body">
+        <div class="random-scope-bar" role="group" aria-label="Phạm vi random">
+          <button type="button" class="random-scope-btn active" data-random-scope="filtered">
+            Theo bộ lọc (<span id="randomFilteredCount">0</span>)
+          </button>
+          <button type="button" class="random-scope-btn" data-random-scope="all">
+            Toàn kho (<span id="randomAllCount">0</span>)
+          </button>
+        </div>
+
+        <!-- CS2 Roulette Case Stage -->
+        <div class="cs2-case-stage" id="cs2CaseStage">
+          <div class="cs2-case-needle" aria-hidden="true">
+            <span class="cs2-needle-cap top"></span>
+            <span class="cs2-needle-line"></span>
+            <span class="cs2-needle-cap bottom"></span>
+          </div>
+          <div class="cs2-case-fade left" aria-hidden="true"></div>
+          <div class="cs2-case-fade right" aria-hidden="true"></div>
+          <div class="cs2-case-track" id="cs2CaseTrack"></div>
+        </div>
+
+        <div class="cs2-roll-banner" id="cs2RollBanner" hidden>
+          <span class="cs2-roll-status-text" id="cs2RollStatusText">🎰 Đang quay hòm Kho Nhà Yashiro...</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="skipRandomSpinBtn">⏩ Mở ngay</button>
+        </div>
+
+        <div class="random-result-card" id="randomResultCard">
+          <div class="random-cover-wrap" id="randomCoverWrap">
+            <img id="randomCoverImg" class="card-cover-img" alt="" hidden />
+            <canvas id="randomCoverCanvas" class="card-cover-gif-canvas" hidden></canvas>
+            <video id="randomCoverVideo" class="card-cover-video" autoplay muted playsinline disablePictureInPicture hidden></video>
+            <div id="randomCoverPlaceholder" class="card-cover-placeholder" hidden></div>
+            <div class="card-top-badges">
+              <div class="badge-group" id="randomBadges"></div>
+            </div>
+          </div>
+          <div class="random-info">
+            <h3 class="random-title" id="randomTitle">Đang quay...</h3>
+            <div class="card-meta-sub" id="randomMeta"></div>
+            <p class="random-notes" id="randomNotes"></p>
+            <div class="card-tags random-tags" id="randomTags"></div>
+          </div>
+        </div>
+
+        <div class="random-actions">
+          <button type="button" class="btn btn-primary" id="rerollRandomGameBtn">📦 Quay hòm khác</button>
+          <button type="button" class="btn btn-secondary" id="openRandomDetailBtn">📄 Xem chi tiết</button>
+          <a class="btn btn-secondary" id="playRandomGameLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Chơi Ngay ↗</a>
+          <button type="button" class="btn btn-secondary" id="playRandomGameExeBtn" hidden>▶ Chơi Game</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Image Lightbox -->
   <div class="lightbox-backdrop" id="lightboxBackdrop" hidden>
     <button type="button" class="lightbox-close" id="lightboxCloseBtn" aria-label="Đóng xem ảnh">✕</button>
@@ -429,7 +504,9 @@
   <!-- Toast Notifications -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+  <script src="motion.min.js?v=15.0.4" defer></script>
+  <script src="motion-fx.js?v=20261231a" defer></script>
   <script src="ayaka-cursors.js?v=20261230e" defer></script>
-  <script src="app.js?v=20261230g" defer></script>
+  <script src="app.js?v=20261230k" defer></script>
 </body>
 </html>

@@ -249,7 +249,6 @@
         st.dir !== -1 ||
         !videoEl.isConnected ||
         videoEl.hidden ||
-        document.hidden ||
         !videoEl.currentSrc
       ) {
         st.rafId = null;
@@ -382,6 +381,19 @@
     }
     st.active = true;
     st.paused = false;
+    const dur = Number(videoEl.duration);
+    if (
+      st.dir === 1 &&
+      (videoEl.ended || (Number.isFinite(dur) && dur > 0.15 && videoEl.currentTime >= dur - 0.05))
+    ) {
+      st.dir = -1;
+      st.seeking = false;
+      try {
+        videoEl.pause();
+      } catch {}
+      startReverseVideoLoop(videoEl);
+      return;
+    }
     if (st.dir === -1) {
       startReverseVideoLoop(videoEl);
     } else {
@@ -482,10 +494,10 @@
     }
 
     const startAnimLoop = () => {
-      if (st.rafId || st.destroyed || st.paused || document.hidden) return;
+      if (st.rafId || st.destroyed || st.paused) return;
       st.lastFrameAt = performance.now();
       const tick = (now) => {
-        if (st.destroyed || st.paused || document.hidden || !canvasEl.isConnected) {
+        if (st.destroyed || st.paused || !canvasEl.isConnected) {
           st.rafId = null;
           return;
         }
@@ -573,7 +585,7 @@
         ctx.drawImage(bmp0, 0, 0, cw, ch);
         canvasEl.hidden = false;
         imgEl.hidden = true;
-        if (!st.paused && !document.hidden) startAnimLoop();
+        if (!st.paused) startAnimLoop();
 
         for (let i = 1; i < total; i++) {
           if (st.destroyed) break;
@@ -4724,7 +4736,6 @@
             <span class="badge">${escapeHtml(game.platform || 'PC')}</span>
             <span class="badge badge-status-${escapeHtml(game.status || 'wishlist')}">${escapeHtml(statusLabel)}</span>
             ${langBadgeHtml}
-            ${isVideoCover ? '<span class="badge badge-video" title="Video bìa đại diện">VIDEO</span>' : ''}
           </div>
           ${
             isAdminMode()
@@ -4819,6 +4830,7 @@
           (entries) => {
             entries.forEach((entry) => {
               const vid = entry.target;
+              vid.dataset.ppOffscreen = entry.isIntersecting ? '0' : '1';
               if (entry.isIntersecting) {
                 resumePingPongVideo(vid);
               } else {
@@ -4858,6 +4870,7 @@
               const imgEl = wrap.querySelector('.card-cover-img.is-gif-cover');
               const canvas = wrap.querySelector('.card-cover-gif-canvas');
               if (!imgEl || !canvas) return;
+              canvas.dataset.ppOffscreen = entry.isIntersecting ? '0' : '1';
               if (entry.isIntersecting) {
                 triggerGifForWrap(imgEl);
               } else {
@@ -7145,9 +7158,7 @@
     if (detailEffSource && !isPresetGameSource(detailEffSource)) {
       badges.push(`<span class="badge badge-custom-source-tag" title="Nguồn / Bên ${escapeHtml(detailEffSource)}">${escapeHtml(detailEffSource)}</span>`);
     }
-    if (isVideoCover) {
-      badges.push(`<span class="badge badge-video" title="Video bìa đại diện">VIDEO</span>`);
-    } else if (isGifImageSrc(safeCover)) {
+    if (isGifImageSrc(safeCover)) {
       badges.push(`<span class="badge badge-gif" title="Ảnh bìa GIF động">GIF</span>`);
     }
     if (game.rating) {
@@ -7443,6 +7454,430 @@
     if ($('detailGalleryGrid')) $('detailGalleryGrid').innerHTML = '';
     $('detailVideosGrid').innerHTML = '';
     state.activeDetailId = null;
+  }
+
+  // ---------- Random Game Picker Modal (CS2 Case Opening Roulette) ----------
+  const randomPickerState = {
+    scope: 'filtered',
+    currentGameId: null,
+    recentIds: [],
+    rollRafId: null,
+    soundEnabled: true,
+    audioCtx: null,
+    isSpinning: false,
+    pendingChosen: null,
+    winnerTileIdx: 36,
+    targetX: 0,
+  };
+
+  function playCs2CaseSound(kind = 'tick') {
+    if (!randomPickerState.soundEnabled) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!randomPickerState.audioCtx) {
+        randomPickerState.audioCtx = new AC();
+      }
+      const ctx = randomPickerState.audioCtx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+
+      if (kind === 'win') {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.055);
+          gain.gain.exponentialRampToValueAtTime(0.09, now + idx * 0.055 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.28);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.055);
+          osc.stop(now + idx * 0.055 + 0.3);
+        });
+        return;
+      }
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.03);
+    } catch {}
+  }
+
+  function getCs2GameRarity(game) {
+    if (!game) return 'rarity-blue';
+    const safeCover = sanitizeCoverMediaUrl(game.coverImage);
+    if (game.isFavorite || isVideoCoverSrc(safeCover)) return 'rarity-gold';
+    if (game.status === 'completed' || Number(game.rating || 0) >= 4) return 'rarity-red';
+    if (game.status === 'playing' || isGifImageSrc(safeCover)) return 'rarity-pink';
+    if (game.status === 'developing' || hasNtrTag(game)) return 'rarity-purple';
+    return 'rarity-blue';
+  }
+
+  function buildCs2CaseStrip(pool, chosen) {
+    const track = $('cs2CaseTrack');
+    if (!track || !chosen) return;
+
+    const totalTiles = 46;
+    const winIdx = 36;
+    randomPickerState.winnerTileIdx = winIdx;
+
+    const items = [];
+    const nonChosen = pool.filter((g) => g && g.id !== chosen.id);
+    const rarePool = nonChosen.filter((g) => ['rarity-gold', 'rarity-red'].includes(getCs2GameRarity(g)));
+    const sourcePool = nonChosen.length > 0 ? nonChosen : pool;
+
+    for (let i = 0; i < totalTiles; i++) {
+      if (i === winIdx) {
+        items.push(chosen);
+      } else if ((i === winIdx - 1 || i === winIdx + 1) && rarePool.length > 0 && Math.random() < 0.65) {
+        items.push(rarePool[Math.floor(Math.random() * rarePool.length)]);
+      } else {
+        items.push(sourcePool[Math.floor(Math.random() * sourcePool.length)]);
+      }
+    }
+
+    track.innerHTML = items
+      .map((g, idx) => {
+        const rarity = getCs2GameRarity(g);
+        const safeCover = sanitizeCoverMediaUrl(g.coverImage);
+        const isVid = isVideoCoverSrc(safeCover);
+        const renderSrc = safeCover ? resolveRenderableImageSrc(safeCover) : '';
+        const mediaHtml =
+          renderSrc && !isVid
+            ? `<img src="${escapeHtml(renderSrc)}" alt="" loading="eager" decoding="async" />`
+            : `<div class="cs2-case-item-ph" style="background:${hashGradient(g.title)}">${escapeHtml(getInitials(g.title))}</div>`;
+        return `
+          <div class="cs2-case-item ${rarity}" data-cs2-idx="${idx}">
+            ${mediaHtml}
+            <div class="cs2-case-item-title">${escapeHtml(g.title || 'Game')}</div>
+          </div>
+        `;
+      })
+      .join('');
+    track.style.transform = 'translate3d(0, 0, 0)';
+  }
+
+  function finishCs2Spin() {
+    if (randomPickerState.rollRafId) {
+      cancelAnimationFrame(randomPickerState.rollRafId);
+      randomPickerState.rollRafId = null;
+    }
+    const chosen = randomPickerState.pendingChosen;
+    randomPickerState.isSpinning = false;
+    const track = $('cs2CaseTrack');
+    if (track) {
+      track.style.transform = `translate3d(${randomPickerState.targetX}px, 0, 0)`;
+      const winEl = track.querySelector(`[data-cs2-idx="${randomPickerState.winnerTileIdx}"]`);
+      if (winEl) winEl.classList.add('is-winner');
+    }
+    if ($('cs2RollBanner')) $('cs2RollBanner').hidden = true;
+    const cardEl = $('randomResultCard');
+    if (cardEl) {
+      cardEl.classList.remove('is-rolling');
+      cardEl.classList.remove('is-cs2-revealed');
+      void cardEl.offsetWidth;
+      cardEl.classList.add('is-cs2-revealed');
+    }
+    if (chosen) {
+      renderRandomGameResult(chosen);
+      playCs2CaseSound('win');
+    }
+  }
+
+  function getRandomGamePools() {
+    const filtered = getFilteredGames();
+    const all = Array.isArray(state.games) ? state.games : [];
+    return { filtered, all };
+  }
+
+  function pickRandomGameFromPool(pool) {
+    if (!Array.isArray(pool) || pool.length === 0) return null;
+    if (pool.length === 1) return pool[0];
+    const maxRecent = Math.min(12, pool.length - 1);
+    const recentSet = new Set(randomPickerState.recentIds.slice(-maxRecent));
+    if (randomPickerState.currentGameId) recentSet.add(randomPickerState.currentGameId);
+    const candidates = pool.filter((g) => g && !recentSet.has(g.id));
+    const finalPool = candidates.length > 0 ? candidates : pool.filter((g) => g && g.id !== randomPickerState.currentGameId);
+    const chosen = finalPool[Math.floor(Math.random() * finalPool.length)] || pool[0];
+    if (chosen) {
+      randomPickerState.recentIds.push(chosen.id);
+      if (randomPickerState.recentIds.length > 24) {
+        randomPickerState.recentIds = randomPickerState.recentIds.slice(-16);
+      }
+    }
+    return chosen;
+  }
+
+  function renderRandomGameResult(game) {
+    if (!game) return;
+    randomPickerState.currentGameId = game.id;
+
+    const imgEl = $('randomCoverImg');
+    const canvasEl = $('randomCoverCanvas');
+    const videoEl = $('randomCoverVideo');
+    const phEl = $('randomCoverPlaceholder');
+    if (canvasEl) unmountPingPongGif(canvasEl);
+
+    const safeCover = sanitizeCoverMediaUrl(game.coverImage);
+    const isVideoCover = isVideoCoverSrc(safeCover);
+    const renderCoverSrc = safeCover ? resolveRenderableImageSrc(safeCover) : '';
+
+    if (renderCoverSrc && isVideoCover && videoEl) {
+      if (imgEl) {
+        imgEl.removeAttribute('src');
+        imgEl.hidden = true;
+      }
+      if (phEl) phEl.hidden = true;
+      videoEl.src = renderCoverSrc;
+      applyCoverTransformToEl(videoEl, game.coverTransform);
+      videoEl.hidden = false;
+      bindPingPongVideo(videoEl);
+      videoEl.play?.().catch(() => {});
+    } else if (renderCoverSrc && imgEl) {
+      clearVideoEl(videoEl);
+      if (phEl) phEl.hidden = true;
+      const isGif = isGifImageSrc(safeCover);
+      imgEl.src = renderCoverSrc;
+      imgEl.classList.toggle('is-gif-cover', isGif);
+      applyCoverTransformToEl(imgEl, game.coverTransform);
+      imgEl.hidden = false;
+      if (canvasEl && isGif) {
+        applyCoverTransformToEl(canvasEl, game.coverTransform);
+        mountPingPongGif(imgEl, canvasEl, renderCoverSrc, {
+          maxDim: 680,
+          maxFrames: 110,
+          maxMemBytes: 42 * 1024 * 1024,
+        });
+      }
+    } else {
+      clearVideoEl(videoEl);
+      if (imgEl) {
+        imgEl.removeAttribute('src');
+        imgEl.hidden = true;
+      }
+      if (phEl) {
+        phEl.style.background = hashGradient(game.title);
+        phEl.innerHTML = `<span class="placeholder-initials">${escapeHtml(getInitials(game.title))}</span><span>${escapeHtml(game.platform || 'Game')}</span>`;
+        phEl.hidden = false;
+      }
+    }
+
+    const statusLabel = STATUS_LABELS[game.status] || 'Lưu trữ';
+    const badges = [
+      `<span class="badge">${escapeHtml(game.platform || 'PC')}</span>`,
+      `<span class="badge badge-status-${escapeHtml(game.status || 'wishlist')}">${escapeHtml(statusLabel)}</span>`,
+    ];
+    if (game.language === 'vi') badges.push('<span class="badge">VH</span>');
+    else if (game.language === 'en') badges.push('<span class="badge">EN</span>');
+    else if (game.language === 'both') badges.push('<span class="badge">VH/EN</span>');
+
+    const effSource = getEffectiveGameSource(game);
+    if (effSource) badges.push(`<span class="badge">${escapeHtml(effSource)}</span>`);
+    if ($('randomBadges')) $('randomBadges').innerHTML = badges.join('');
+
+    const titleEl = $('randomTitle');
+    if (titleEl) {
+      titleEl.textContent = game.title || 'Chưa đặt tên';
+      const fontFam = getTitleFontFamily(game.titleFont);
+      titleEl.style.fontFamily = fontFam || '';
+    }
+
+    const metaParts = [
+      game.version,
+      game.playtime ? `⏱ ${game.playtime}` : '',
+      game.fileSize,
+      game.author,
+      game.updateDate,
+    ].filter(Boolean);
+    if ($('randomMeta')) {
+      $('randomMeta').innerHTML = metaParts.map((m) => `<span>${escapeHtml(m)}</span>`).join('<span>•</span>');
+      $('randomMeta').hidden = metaParts.length === 0;
+    }
+
+    if ($('randomNotes')) {
+      $('randomNotes').textContent = game.notes || '';
+      $('randomNotes').hidden = !game.notes;
+    }
+
+    if ($('randomTags')) {
+      const tags = (game.tags || []).slice(0, 6);
+      $('randomTags').innerHTML = tags
+        .map((t) => `<span class="tag-chip${getTagToneClass(t)}">${escapeHtml(t)}</span>`)
+        .join('');
+      $('randomTags').hidden = tags.length === 0;
+    }
+
+    const firstDlLink = normalizeDownloadGroups(game.downloadGroups)
+      .flatMap((g) => g.links || [])
+      .find((l) => l && l.url)?.url;
+    const primaryUrl = sanitizeUrl(game.url, false) || firstDlLink || '';
+    const exePath = isAdminMode() ? normalizeExePath(game.exePath) : '';
+
+    const linkBtn = $('playRandomGameLink');
+    const exeBtn = $('playRandomGameExeBtn');
+    if (exeBtn) exeBtn.hidden = !exePath;
+    if (linkBtn) {
+      if (!exePath && primaryUrl) {
+        linkBtn.href = primaryUrl;
+        linkBtn.hidden = false;
+      } else {
+        linkBtn.hidden = true;
+      }
+    }
+  }
+
+  function updateRandomScopeUi() {
+    const { filtered, all } = getRandomGamePools();
+    if ($('randomFilteredCount')) $('randomFilteredCount').textContent = String(filtered.length);
+    if ($('randomAllCount')) $('randomAllCount').textContent = String(all.length);
+    if (randomPickerState.scope === 'filtered' && filtered.length === 0 && all.length > 0) {
+      randomPickerState.scope = 'all';
+    }
+    document.querySelectorAll('.random-scope-btn[data-random-scope]').forEach((btn) => {
+      const sc = btn.dataset.randomScope;
+      btn.classList.toggle('active', sc === randomPickerState.scope);
+      if (sc === 'filtered') btn.disabled = filtered.length === 0;
+    });
+    if ($('randomGameSubtitle')) {
+      const poolLen = randomPickerState.scope === 'filtered' ? filtered.length : all.length;
+      $('randomGameSubtitle').textContent =
+        randomPickerState.scope === 'filtered'
+          ? `Đang chọn ngẫu nhiên trong ${poolLen} game theo bộ lọc`
+          : `Đang chọn ngẫu nhiên trong toàn bộ ${poolLen} game`;
+    }
+  }
+
+  function rollRandomGame(animate = true) {
+    if (randomPickerState.rollRafId) {
+      cancelAnimationFrame(randomPickerState.rollRafId);
+      randomPickerState.rollRafId = null;
+    }
+    randomPickerState.isSpinning = false;
+    updateRandomScopeUi();
+
+    const { filtered, all } = getRandomGamePools();
+    const pool = randomPickerState.scope === 'filtered' && filtered.length > 0 ? filtered : all;
+    if (!pool || pool.length === 0) {
+      showToast('Chưa có game nào trong kho để random!', 'info');
+      return;
+    }
+
+    const chosen = pickRandomGameFromPool(pool);
+    randomPickerState.pendingChosen = chosen;
+    randomPickerState.currentGameId = chosen.id;
+
+    buildCs2CaseStrip(pool, chosen);
+
+    const stage = $('cs2CaseStage');
+    const track = $('cs2CaseTrack');
+    const cardEl = $('randomResultCard');
+    const banner = $('cs2RollBanner');
+
+    const computeTargetX = () => {
+      if (!stage || !track) return 0;
+      const winEl = track.querySelector(`[data-cs2-idx="${randomPickerState.winnerTileIdx}"]`);
+      if (!winEl) return 0;
+      const tileCenter = winEl.offsetLeft + winEl.offsetWidth / 2;
+      const stageCenter = stage.clientWidth / 2;
+      const microJitter = (Math.random() - 0.5) * Math.min(48, winEl.offsetWidth * 0.36);
+      return Math.round(stageCenter - tileCenter + microJitter);
+    };
+
+    randomPickerState.targetX = computeTargetX();
+
+    if (!animate || pool.length === 1 || !stage || !track) {
+      finishCs2Spin();
+      return;
+    }
+
+    // Clear heavy GIF/video while spinning, show suspense state
+    if ($('randomCoverCanvas')) unmountPingPongGif($('randomCoverCanvas'));
+    clearVideoEl($('randomCoverVideo'));
+    if (cardEl) {
+      cardEl.classList.remove('is-cs2-revealed');
+      cardEl.classList.add('is-rolling');
+    }
+    if ($('randomTitle')) $('randomTitle').textContent = '🎰 Đang quay hòm chọn game...';
+    if ($('randomNotes')) $('randomNotes').hidden = true;
+    if ($('randomTags')) $('randomTags').hidden = true;
+    if ($('randomMeta')) $('randomMeta').hidden = true;
+    if (banner) banner.hidden = false;
+
+    randomPickerState.isSpinning = true;
+    const durationMs = 3600;
+    const startTs = performance.now();
+    const startX = 0;
+    const deltaX = randomPickerState.targetX - startX;
+    let lastPassedTile = -1;
+    const firstTile = track.querySelector('.cs2-case-item');
+    const stride = firstTile ? firstTile.offsetWidth + 8 : 160;
+    const stageHalf = stage.clientWidth / 2;
+
+    const animateSpin = (now) => {
+      if (!randomPickerState.isSpinning) return;
+      const elapsed = now - startTs;
+      const t = Math.min(1, elapsed / durationMs);
+      // Authentic CS2 case deceleration curve
+      const eased = 1 - Math.pow(1 - t, 4.15);
+      const curX = startX + deltaX * eased;
+      track.style.transform = `translate3d(${curX.toFixed(1)}px, 0, 0)`;
+
+      const needleWorldX = stageHalf - curX - 12;
+      const passedTile = Math.floor(needleWorldX / stride);
+      if (passedTile !== lastPassedTile && passedTile >= 0) {
+        lastPassedTile = passedTile;
+        playCs2CaseSound('tick');
+        const activeTile = track.querySelector(`[data-cs2-idx="${passedTile}"]`);
+        const activeTitle = activeTile?.querySelector('.cs2-case-item-title')?.textContent;
+        if (activeTitle && $('cs2RollStatusText')) {
+          $('cs2RollStatusText').textContent = `🎰 Đang lướt qua: ${activeTitle}`;
+        }
+      }
+
+      if (t < 1) {
+        randomPickerState.rollRafId = requestAnimationFrame(animateSpin);
+      } else {
+        finishCs2Spin();
+      }
+    };
+
+    randomPickerState.rollRafId = requestAnimationFrame(animateSpin);
+  }
+
+  function openRandomGameModal() {
+    if (!state.games || state.games.length === 0) {
+      showToast('Kho game đang trống — hãy thêm game trước nhé!', 'info');
+      return;
+    }
+    const { filtered } = getRandomGamePools();
+    randomPickerState.scope = filtered.length > 0 ? 'filtered' : 'all';
+    $('randomGameModalBackdrop').hidden = false;
+    requestAnimationFrame(() => rollRandomGame(true));
+  }
+
+  function closeRandomGameModal() {
+    if (randomPickerState.rollRafId) {
+      cancelAnimationFrame(randomPickerState.rollRafId);
+      randomPickerState.rollRafId = null;
+    }
+    randomPickerState.isSpinning = false;
+    if ($('cs2RollBanner')) $('cs2RollBanner').hidden = true;
+    if ($('randomResultCard')) $('randomResultCard').classList.remove('is-rolling', 'is-cs2-revealed');
+    if ($('randomCoverCanvas')) unmountPingPongGif($('randomCoverCanvas'));
+    clearVideoEl($('randomCoverVideo'));
+    if ($('randomCoverImg')) $('randomCoverImg').removeAttribute('src');
+    if ($('randomGameModalBackdrop')) $('randomGameModalBackdrop').hidden = true;
   }
 
   function openLightbox(items, index = 0, mode = 'single') {
@@ -8984,6 +9419,7 @@
       if (
         isModalOpen('gameModalBackdrop') ||
         isModalOpen('detailModalBackdrop') ||
+        isModalOpen('randomGameModalBackdrop') ||
         isModalOpen('photoModalBackdrop') ||
         isModalOpen('lightboxBackdrop') ||
         !contextMenu.hidden
@@ -11173,6 +11609,48 @@
       });
     }
 
+    // Random Game Picker Controls
+    $('randomGameBtn')?.addEventListener('click', openRandomGameModal);
+    $('closeRandomGameModalBtn')?.addEventListener('click', closeRandomGameModal);
+    $('randomGameModalBackdrop')?.addEventListener('click', (e) => {
+      if (e.target === $('randomGameModalBackdrop')) closeRandomGameModal();
+    });
+    $('rerollRandomGameBtn')?.addEventListener('click', () => rollRandomGame(true));
+    $('skipRandomSpinBtn')?.addEventListener('click', finishCs2Spin);
+    $('randomSoundToggleBtn')?.addEventListener('click', () => {
+      randomPickerState.soundEnabled = !randomPickerState.soundEnabled;
+      const btn = $('randomSoundToggleBtn');
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(randomPickerState.soundEnabled));
+        btn.textContent = randomPickerState.soundEnabled ? '🔊 Âm thanh' : '🔇 Tắt tiếng';
+      }
+    });
+    $('openRandomDetailBtn')?.addEventListener('click', () => {
+      if (randomPickerState.isSpinning) finishCs2Spin();
+      const id = randomPickerState.currentGameId;
+      if (!id) return;
+      closeRandomGameModal();
+      openDetailModal(id);
+    });
+    $('randomCoverWrap')?.addEventListener('click', () => {
+      const id = randomPickerState.currentGameId;
+      if (!id) return;
+      closeRandomGameModal();
+      openDetailModal(id);
+    });
+    $('playRandomGameExeBtn')?.addEventListener('click', () => {
+      const id = randomPickerState.currentGameId;
+      if (id) launchGameExe(id);
+    });
+    document.querySelectorAll('.random-scope-btn[data-random-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sc = btn.dataset.randomScope;
+        if (!sc) return;
+        randomPickerState.scope = sc;
+        rollRandomGame(true);
+      });
+    });
+
     // Lightbox Controls
     $('lightboxCloseBtn')?.addEventListener('click', closeLightbox);
     $('lightboxBackdrop')?.addEventListener('click', (e) => {
@@ -11490,6 +11968,10 @@
         }
         if (isModalOpen('adminPasswordModalBackdrop')) {
           $('adminPasswordModalBackdrop').hidden = true;
+          return;
+        }
+        if (isModalOpen('randomGameModalBackdrop')) {
+          closeRandomGameModal();
           return;
         }
         if (isModalOpen('detailModalBackdrop')) {
@@ -11847,23 +12329,37 @@
       sakuraRafId = requestAnimationFrame(tick);
     }
 
-    document.addEventListener('visibilitychange', () => {
-      syncAyakaCursorPack();
+    function resumeContinuousMediaOnFocus() {
       const bgCanvas = $('appBgCanvas');
       const bgVideo = $('appBgVideo');
-      if (document.hidden) {
-        if (bgCanvas) pausePingPongGif(bgCanvas);
-        if (bgVideo) pausePingPongVideo(bgVideo);
-        document.querySelectorAll('.card-cover-gif-canvas').forEach((cv) => pausePingPongGif(cv));
-        document.querySelectorAll('.card-cover-video').forEach((v) => pausePingPongVideo(v));
-      } else {
-        if (bgCanvas && !bgCanvas.hidden) resumePingPongGif(bgCanvas);
-        if (bgVideo && !bgVideo.hidden) resumePingPongVideo(bgVideo);
-        if ($('detailHeroCanvas') && !$('detailHeroCanvas').hidden) resumePingPongGif($('detailHeroCanvas'));
-        if ($('detailHeroVideo') && !$('detailHeroVideo').hidden) resumePingPongVideo($('detailHeroVideo'));
-        if (sakuraParticles.length > 0) ensureSakuraLoop();
+      if (bgCanvas && !bgCanvas.hidden) resumePingPongGif(bgCanvas);
+      if (bgVideo && !bgVideo.hidden) resumePingPongVideo(bgVideo);
+      if ($('bgPreviewVideo') && !$('bgPreviewVideo').hidden) resumePingPongVideo($('bgPreviewVideo'));
+      if ($('coverPreviewVideo') && !$('coverPreviewVideo').hidden) resumePingPongVideo($('coverPreviewVideo'));
+      if ($('coverPanVideo') && !$('coverPanVideo').hidden) resumePingPongVideo($('coverPanVideo'));
+      if ($('detailHeroCanvas') && !$('detailHeroCanvas').hidden) resumePingPongGif($('detailHeroCanvas'));
+      if ($('detailHeroVideo') && !$('detailHeroVideo').hidden) resumePingPongVideo($('detailHeroVideo'));
+      if ($('randomCoverCanvas') && !$('randomCoverCanvas').hidden) resumePingPongGif($('randomCoverCanvas'));
+      if ($('randomCoverVideo') && !$('randomCoverVideo').hidden) resumePingPongVideo($('randomCoverVideo'));
+      if ($('lightboxVideo') && !$('lightboxVideo').hidden && $('lightboxVideo')._ppVideo?.active) {
+        resumePingPongVideo($('lightboxVideo'));
+      }
+      document.querySelectorAll('.card-cover-gif-canvas').forEach((cv) => {
+        if (!cv.hidden && cv.dataset.ppOffscreen !== '1') resumePingPongGif(cv);
+      });
+      document.querySelectorAll('.card-cover-video').forEach((v) => {
+        if (!v.hidden && v.dataset.ppOffscreen !== '1') resumePingPongVideo(v);
+      });
+      if (sakuraParticles.length > 0) ensureSakuraLoop();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      syncAyakaCursorPack();
+      if (!document.hidden) {
+        resumeContinuousMediaOnFocus();
       }
     });
+    window.addEventListener('focus', resumeContinuousMediaOnFocus);
 
     function spawnSakuraBurst(x, y, count = 3) {
       if (!state.appearance.sakuraEnabled || !sakuraCtx) return;
